@@ -28,6 +28,9 @@ export default function MapCanvas({
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const [map, setMap] = useState<mapboxgl.Map | null>(null);
   const style = useTrace((s) => s.style);
+  // The style the map is showing. Re-applying the same one would wipe the
+  // route layers for nothing, so only call setStyle on a real change.
+  const appliedStyle = useRef(style);
   const hasToken = TOKEN.length > 0;
 
   useEffect(() => {
@@ -41,6 +44,7 @@ export default function MapCanvas({
       attributionControl: true,
     });
     mapRef.current = m;
+    appliedStyle.current = style;
     m.addControl(new mapboxgl.NavigationControl({ visualizePitch: false }), "bottom-right");
     m.on("load", () => setMap(m));
     return () => {
@@ -52,8 +56,13 @@ export default function MapCanvas({
   }, [hasToken]);
 
   useEffect(() => {
-    if (!map) return;
-    map.setStyle(STYLES[style]);
+    if (!map || appliedStyle.current === style) return;
+    appliedStyle.current = style;
+    // A full swap (no diff): our own layers are re-added on style.load, and
+    // diffing them away mid-render can crash an in-flight symbol placement.
+    // (The bundled types wrongly mark the font options as required; passing
+    // them as undefined would override the map's own defaults.)
+    map.setStyle(STYLES[style], { diff: false } as Parameters<mapboxgl.Map["setStyle"]>[1]);
   }, [style, map]);
 
   if (!hasToken) {
@@ -83,8 +92,10 @@ export default function MapCanvas({
     );
   }
 
+  // h-full/w-full matter: mapbox-gl.css is unlayered, so its `.mapboxgl-map { position: relative }`
+  // beats Tailwind's layered `absolute inset-0`, and without an explicit size the map collapses to 300px.
   return (
-    <div ref={containerRef} className="absolute inset-0">
+    <div ref={containerRef} className="absolute inset-0 h-full w-full">
       {map ? <MapContext.Provider value={map}>{children}</MapContext.Provider> : null}
     </div>
   );

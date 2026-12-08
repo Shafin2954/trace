@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Activity, LngLat, Mode, Segment, StyleKey, Units } from "@/types";
+import type { Activity, CameraRequest, LngLat, Mode, Segment, StyleKey, Units } from "@/types";
 import { ACTIVITY_TO_PROFILE } from "@/types";
 import { lineLength } from "@/lib/geo/distance";
 
@@ -14,6 +14,13 @@ type State = {
   isLoading: boolean;
   error: string | null;
   hoverPoint: LngLat | null;
+  /** Loop mode: where the generated loop starts and ends. */
+  loopStart: LngLat | null;
+  loopTargetM: number;
+  /** Latest request for the map to move; each new one has a fresh id. */
+  camera: CameraRequest | null;
+  /** Routes replaced by generated loops, so Undo can bring them back. */
+  replaced: Segment[][];
 };
 
 type Actions = {
@@ -25,8 +32,14 @@ type Actions = {
   setError: (e: string | null) => void;
   setLoading: (l: boolean) => void;
   setHoverPoint: (p: LngLat | null) => void;
+  setLoopStart: (p: LngLat | null) => void;
+  setLoopTargetM: (m: number) => void;
+  fitTo: (coords: LngLat[]) => void;
+  flyTo: (center: LngLat) => void;
   addSegment: (seg: Segment) => void;
   addWaypoint: (p: LngLat, seg: Segment | null) => void;
+  /** Swap the whole route for a generated loop (undoable). */
+  setLoop: (seg: Segment) => void;
   undo: () => void;
   clear: () => void;
   hydrate: (s: Partial<State>) => void;
@@ -43,6 +56,10 @@ export const useTrace = create<State & Actions>((set) => ({
   isLoading: false,
   error: null,
   hoverPoint: null,
+  loopStart: null,
+  loopTargetM: 5000,
+  camera: null,
+  replaced: [],
 
   setMode: (mode) => set({ mode }),
   setActivity: (activity) => set({ activity }),
@@ -52,6 +69,10 @@ export const useTrace = create<State & Actions>((set) => ({
   setError: (error) => set({ error }),
   setLoading: (isLoading) => set({ isLoading }),
   setHoverPoint: (hoverPoint) => set({ hoverPoint }),
+  setLoopStart: (loopStart) => set({ loopStart }),
+  setLoopTargetM: (loopTargetM) => set({ loopTargetM }),
+  fitTo: (coords) => set({ camera: { id: Date.now(), kind: "fit", coords } }),
+  flyTo: (center) => set({ camera: { id: Date.now(), kind: "fly", center } }),
 
   addSegment: (seg) =>
     set((s) => ({ segments: [...s.segments, seg] })),
@@ -63,8 +84,14 @@ export const useTrace = create<State & Actions>((set) => ({
       return { waypoints, segments };
     }),
 
+  setLoop: (seg) =>
+    set((s) => ({ segments: [seg], waypoints: [], replaced: [...s.replaced, s.segments] })),
+
   undo: () =>
     set((s) => {
+      if (s.segments.length === 1 && s.segments[0].mode === "loop" && s.replaced.length > 0) {
+        return { segments: s.replaced[s.replaced.length - 1], waypoints: [], replaced: s.replaced.slice(0, -1) };
+      }
       if (s.segments.length === 0 && s.waypoints.length === 0) return s;
       const segments = s.segments.slice(0, -1);
       const lastSeg = s.segments[s.segments.length - 1];
@@ -74,9 +101,9 @@ export const useTrace = create<State & Actions>((set) => ({
       return { segments, waypoints };
     }),
 
-  clear: () => set({ segments: [], waypoints: [], error: null, hoverPoint: null }),
+  clear: () => set({ segments: [], waypoints: [], replaced: [], error: null, hoverPoint: null }),
 
-  hydrate: (s) => set(s),
+  hydrate: (s) => set(s.segments ? { ...s, replaced: [] } : s),
 }));
 
 export function profileFor(activity: Activity) {

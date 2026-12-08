@@ -14,6 +14,20 @@ export function haversine(a: LngLat, b: LngLat): number {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+/** Point reached by travelling `meters` from `origin` on initial bearing `bearingDeg` (0 = north). */
+export function destination(origin: LngLat, bearingDeg: number, meters: number): LngLat {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const δ = meters / R;
+  const θ = toRad(bearingDeg);
+  const φ1 = toRad(origin[1]);
+  const λ1 = toRad(origin[0]);
+  const φ2 = Math.asin(Math.sin(φ1) * Math.cos(δ) + Math.cos(φ1) * Math.sin(δ) * Math.cos(θ));
+  const λ2 =
+    λ1 + Math.atan2(Math.sin(θ) * Math.sin(δ) * Math.cos(φ1), Math.cos(δ) - Math.sin(φ1) * Math.sin(φ2));
+  return [((toDeg(λ2) + 540) % 360) - 180, toDeg(φ2)];
+}
+
 export function lineLength(coords: LngLat[]): number {
   let total = 0;
   for (let i = 1; i < coords.length; i++) total += haversine(coords[i - 1], coords[i]);

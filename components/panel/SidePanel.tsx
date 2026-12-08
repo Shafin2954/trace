@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   Footprints,
   Bike,
@@ -14,9 +14,11 @@ import {
   Link2,
   Sun,
   Moon,
+  Repeat,
 } from "lucide-react";
 import ToggleGroup from "./ToggleGroup";
 import SavedRoutes from "./SavedRoutes";
+import LoopPanel from "./LoopPanel";
 import { useTrace, totalDistance, lastSnappedPoint, firstSnappedPoint, profileFor } from "@/lib/store";
 import { formatDistance } from "@/lib/geo/distance";
 import { fetchRoute } from "@/lib/mapbox/client";
@@ -24,6 +26,7 @@ import { lineLength } from "@/lib/geo/distance";
 import { downloadGpx } from "@/lib/geo/gpx";
 import { toHash } from "@/lib/geo/hash";
 import { mergedLine } from "@/lib/store";
+import { estimateSeconds, formatDuration } from "@/lib/pace";
 import type { Activity, Mode } from "@/types";
 
 export default function SidePanel() {
@@ -32,6 +35,13 @@ export default function SidePanel() {
   const metersAll = totalDistance(segments);
   const hasRoute = segments.length > 0;
   const [copied, setCopied] = useState(false);
+
+  function changeMode(mode: Mode) {
+    // Entering loop mode with a route on the map: loop from where it starts.
+    const start = firstSnappedPoint(segments);
+    if (mode === "loop" && !state.loopStart && start) state.setLoopStart(start);
+    state.setMode(mode);
+  }
 
   async function closeLoop() {
     const start = firstSnappedPoint(segments);
@@ -77,15 +87,6 @@ export default function SidePanel() {
     }
   }
 
-  useEffect(() => {
-    if (segments.length === 0 && location.hash) {
-      history.replaceState(null, "", location.pathname);
-    } else if (segments.length > 0) {
-      const hash = toHash(segments, state.activity, state.units, state.style);
-      history.replaceState(null, "", `#${hash}`);
-    }
-  }, [segments, state.activity, state.units, state.style]);
-
   return (
     <aside className="pointer-events-auto absolute left-4 top-4 z-10 flex max-h-[calc(100dvh-2rem)] w-[330px] max-w-[calc(100vw-2rem)] flex-col gap-4 overflow-y-auto rounded-2xl border border-zinc-200/80 bg-white/90 p-4 shadow-xl backdrop-blur dark:border-zinc-700/60 dark:bg-zinc-900/85">
       <header className="flex items-center justify-between">
@@ -126,6 +127,12 @@ export default function SidePanel() {
         </div>
         <div className="mt-1 text-[11px] text-zinc-500 dark:text-zinc-400">
           {segments.length} {segments.length === 1 ? "segment" : "segments"}
+          {hasRoute && (
+            <span title={`At an easy ${state.activity} pace`}>
+              {" "}
+              · ≈ {formatDuration(estimateSeconds(metersAll, state.activity))}
+            </span>
+          )}
           {state.isLoading && <span className="ml-2 text-cyan-600 dark:text-cyan-400">routing…</span>}
         </div>
       </div>
@@ -133,10 +140,11 @@ export default function SidePanel() {
       <ToggleGroup<Mode>
         label="Draw mode"
         value={state.mode}
-        onChange={(v) => state.setMode(v)}
+        onChange={changeMode}
         options={[
           { value: "waypoint", label: "Waypoints", icon: <MousePointer2 className="h-3.5 w-3.5" /> },
           { value: "freehand", label: "Freehand", icon: <Pencil className="h-3.5 w-3.5" /> },
+          { value: "loop", label: "Loop", icon: <Repeat className="h-3.5 w-3.5" /> },
         ]}
       />
 
@@ -150,6 +158,8 @@ export default function SidePanel() {
           { value: "bike", label: "Bike", icon: <Bike className="h-3.5 w-3.5" /> },
         ]}
       />
+
+      {state.mode === "loop" && <LoopPanel />}
 
       <div className="grid grid-cols-2 gap-2">
         <PanelButton onClick={state.undo} disabled={segments.length === 0}>
@@ -184,7 +194,12 @@ export default function SidePanel() {
       <SavedRoutes />
 
       <footer className="border-t border-zinc-200 pt-3 text-[10.5px] leading-relaxed text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-        {state.mode === "freehand" ? (
+        {state.mode === "loop" ? (
+          <>
+            Click the map to set a start, pick a distance, and Trace finds a round trip on real roads that brings you
+            back to where you began.
+          </>
+        ) : state.mode === "freehand" ? (
           <>Click and drag on the map to trace a route. It snaps to roads and paths as you go.</>
         ) : (
           <>Click points on the map to drop waypoints. The route follows the road network between them.</>

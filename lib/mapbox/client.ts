@@ -8,11 +8,13 @@ export type RouteResponse = {
 export async function fetchRoute(
   coordinates: LngLat[],
   profile: Profile,
+  signal?: AbortSignal,
 ): Promise<RouteResponse> {
   const res = await fetch("/api/route", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ coordinates, profile }),
+    signal,
   });
   if (!res.ok) throw new Error(`Route error: ${res.status}`);
   return res.json();

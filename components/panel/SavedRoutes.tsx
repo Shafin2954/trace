@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Bookmark, ChevronDown, Trash2 } from "lucide-react";
-import { useTrace, totalDistance } from "@/lib/store";
+import { useTrace, totalDistance, mergedLine } from "@/lib/store";
 import { toHash, fromHash } from "@/lib/geo/hash";
 import { formatDistance } from "@/lib/geo/distance";
 import { listSavedRoutes, saveRoute, deleteRoute, type SavedRoute } from "@/lib/storage";
@@ -32,6 +32,7 @@ export default function SavedRoutes() {
       style: restored.style,
       hoverPoint: null,
     });
+    state.fitTo(mergedLine(restored.segments));
   }
 
   function handleDelete(id: string) {

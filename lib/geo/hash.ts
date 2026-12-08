@@ -6,7 +6,7 @@ type HashPayload = {
   a: Activity;
   u: Units;
   st: StyleKey;
-  s: { m: "w" | "f"; pr: string; e: string; d: number }[];
+  s: { m: "w" | "f" | "l"; pr: string; e: string; d: number }[];
 };
 
 export function toHash(
@@ -21,7 +21,7 @@ export function toHash(
     u: units,
     st: style,
     s: segments.map((seg) => ({
-      m: seg.mode === "freehand" ? "f" : "w",
+      m: seg.mode === "freehand" ? "f" : seg.mode === "loop" ? "l" : "w",
       pr: seg.profile,
       e: encodePolyline(seg.snappedCoords),
       d: Math.round(seg.distanceM),
@@ -45,7 +45,7 @@ export function fromHash(hash: string): {
       const coords = decodePolyline(s.e);
       return {
         id: `r${i}`,
-        mode: s.m === "f" ? "freehand" : "waypoint",
+        mode: s.m === "f" ? "freehand" : s.m === "l" ? "loop" : "waypoint",
         profile: (s.pr as Segment["profile"]) ?? "walking",
         rawCoords: coords,
         snappedCoords: coords,
