@@ -1,0 +1,11 @@
+# Netlify builds Trace with the Next.js runtime: pages become static assets,
+# the /api/* route handlers become Netlify Functions.
+[build]
+  command = "npm run build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
