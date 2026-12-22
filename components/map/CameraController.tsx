@@ -7,7 +7,13 @@ import { useTrace } from "@/lib/store";
 /** Keeps routes clear of the floating side panel and elevation chart. */
 function padding() {
   const wide = window.innerWidth >= 768;
-  return { top: 48, right: 48, bottom: wide ? 250 : 48, left: wide ? 380 : 48 };
+  if (wide) return { top: 48, right: 48, bottom: 250, left: 380 };
+  // Phones: the panel is across the top (its height depends on the mode) and the
+  // elevation bar at the bottom. Always leave some room, or the map can't fit a route.
+  const panelBottom = document.getElementById("side-panel")?.getBoundingClientRect().bottom ?? 0;
+  const bottom = 100;
+  const top = Math.max(48, Math.min(panelBottom + 24, window.innerHeight - bottom - 120));
+  return { top, right: 56, bottom, left: 40 };
 }
 
 /** Moves the map when something asks it to (store.fitTo / store.flyTo). */

@@ -17,7 +17,9 @@ export default function ElevationProfile() {
   const setHoverPoint = useTrace((s) => s.setHoverPoint);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(false);
-  const [open, setOpen] = useState(true);
+  // Starts closed on phones, where the chart would cover the space left for the map.
+  // (Nothing renders until there is a route, so this can't cause a hydration mismatch.)
+  const [open, setOpen] = useState(() => typeof window === "undefined" || window.innerWidth >= 768);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
@@ -85,7 +87,7 @@ export default function ElevationProfile() {
   if (mergedLine(segments).length < 2) return null;
 
   return (
-    <div className="pointer-events-auto absolute bottom-4 left-1/2 z-10 w-[min(620px,calc(100vw-2rem))] -translate-x-1/2 rounded-2xl border border-zinc-200/80 bg-white/90 shadow-xl backdrop-blur dark:border-zinc-700/60 dark:bg-zinc-900/85">
+    <div className="pointer-events-auto absolute bottom-10 left-4 right-14 z-10 rounded-2xl md:bottom-4 md:left-1/2 md:right-auto md:w-[min(620px,calc(100vw-2rem))] md:-translate-x-1/2 border border-zinc-200/80 bg-white/90 shadow-xl backdrop-blur dark:border-zinc-700/60 dark:bg-zinc-900/85">
       <div className="flex items-center justify-between px-4 pt-3">
         <div className="flex items-center gap-2 text-xs font-semibold">
           <Mountain className="h-3.5 w-3.5 text-cyan-500" />

@@ -39,6 +39,8 @@ export default function FreehandController({
     if (mode !== "freehand") return;
     const canvas = map.getCanvas();
     canvas.style.cursor = "crosshair";
+    // Without this the browser may take over a finger drag and cancel the drawing.
+    canvas.style.touchAction = "none";
     map.dragPan.disable();
     map.doubleClickZoom.disable();
     map.touchZoomRotate.disable();
@@ -155,6 +157,7 @@ export default function FreehandController({
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointercancel", onPointerCancel);
       canvas.style.cursor = "";
+      canvas.style.touchAction = "";
       map.dragPan.enable();
       map.doubleClickZoom.enable();
       map.touchZoomRotate.enable();
@@ -164,7 +167,7 @@ export default function FreehandController({
 
   if (!showHint) return null;
   return (
-    <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full bg-zinc-900/85 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur">
+    <div className="pointer-events-none absolute bottom-12 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full bg-zinc-900/85 px-3.5 py-1.5 text-xs font-medium text-white shadow-lg backdrop-blur md:bottom-auto md:top-4">
       Click and drag to trace your route
     </div>
   );

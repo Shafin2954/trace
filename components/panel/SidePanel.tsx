@@ -15,6 +15,7 @@ import {
   Sun,
   Moon,
   Repeat,
+  ChevronDown,
 } from "lucide-react";
 import ToggleGroup from "./ToggleGroup";
 import SavedRoutes from "./SavedRoutes";
@@ -35,6 +36,9 @@ export default function SidePanel() {
   const metersAll = totalDistance(segments);
   const hasRoute = segments.length > 0;
   const [copied, setCopied] = useState(false);
+  // Phones only: from the md breakpoint up, everything is always shown.
+  const [open, setOpen] = useState(false);
+  const optional = open ? "contents" : "hidden md:contents";
 
   function changeMode(mode: Mode) {
     // Entering loop mode with a route on the map: loop from where it starts.
@@ -88,7 +92,7 @@ export default function SidePanel() {
   }
 
   return (
-    <aside className="pointer-events-auto absolute left-4 top-4 z-10 flex max-h-[calc(100dvh-2rem)] w-[330px] max-w-[calc(100vw-2rem)] flex-col gap-4 overflow-y-auto rounded-2xl border border-zinc-200/80 bg-white/90 p-4 shadow-xl backdrop-blur dark:border-zinc-700/60 dark:bg-zinc-900/85">
+    <aside id="side-panel" className="pointer-events-auto absolute left-4 top-4 z-10 flex max-h-[calc(100dvh-2rem)] w-[330px] max-w-[calc(100vw-2rem)] flex-col gap-2.5 overflow-y-auto rounded-2xl border border-zinc-200/80 bg-white/90 p-3 shadow-xl md:gap-4 md:p-4 backdrop-blur dark:border-zinc-700/60 dark:bg-zinc-900/85">
       <header className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="grid h-7 w-7 place-items-center rounded-lg bg-gradient-to-br from-cyan-400 to-blue-600 text-white">
@@ -96,25 +100,38 @@ export default function SidePanel() {
           </div>
           <div>
             <div className="text-sm font-semibold tracking-tight">Trace</div>
-            <div className="text-[10px] uppercase tracking-wider text-zinc-500">freehand route planner</div>
+            <div className="hidden text-[10px] uppercase tracking-wider text-zinc-500 md:block">freehand route planner</div>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => state.setStyle(state.style === "light" ? "dark" : "light")}
-          className="grid h-7 w-7 place-items-center rounded-md text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          aria-label="Toggle theme"
-        >
-          {state.style === "light" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
-        </button>
+        <div className="flex items-center gap-1">
+          {!open && (
+            <IconButton onClick={state.undo} disabled={!hasRoute} aria-label="Undo" className="md:hidden">
+              <Undo2 className="h-4 w-4" />
+            </IconButton>
+          )}
+          <IconButton
+            onClick={() => state.setStyle(state.style === "light" ? "dark" : "light")}
+            aria-label="Toggle theme"
+          >
+            {state.style === "light" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+          </IconButton>
+          <IconButton
+            onClick={() => setOpen((o) => !o)}
+            aria-label={open ? "Hide options" : "Show options"}
+            aria-expanded={open}
+            className="md:hidden"
+          >
+            <ChevronDown className={`h-4 w-4 transition ${open ? "rotate-180" : ""}`} />
+          </IconButton>
+        </div>
       </header>
 
-      <div className="rounded-xl bg-gradient-to-br from-zinc-50 to-zinc-100 p-3.5 dark:from-zinc-800/70 dark:to-zinc-800/40">
-        <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+      <div className="rounded-xl bg-gradient-to-br from-zinc-50 to-zinc-100 px-3.5 py-2 dark:from-zinc-800/70 dark:to-zinc-800/40 md:py-3.5">
+        <div className="hidden text-[10px] font-medium uppercase tracking-wider text-zinc-500 dark:text-zinc-400 md:block">
           Total distance
         </div>
         <div className="mt-0.5 flex items-baseline gap-1.5">
-          <div className="text-3xl font-semibold tabular-nums tracking-tight">
+          <div className="text-2xl font-semibold tabular-nums tracking-tight md:text-3xl">
             {formatDistance(metersAll, state.units)}
           </div>
           <button
@@ -148,6 +165,7 @@ export default function SidePanel() {
         ]}
       />
 
+      <div className={optional}>
       <ToggleGroup<Activity>
         label="Activity"
         value={state.activity}
@@ -158,8 +176,11 @@ export default function SidePanel() {
           { value: "bike", label: "Bike", icon: <Bike className="h-3.5 w-3.5" /> },
         ]}
       />
+      </div>
 
       {state.mode === "loop" && <LoopPanel />}
+
+      <div className={optional}>
 
       <div className="grid grid-cols-2 gap-2">
         <PanelButton onClick={state.undo} disabled={segments.length === 0}>
@@ -184,6 +205,7 @@ export default function SidePanel() {
       >
         <Link2 className="h-3.5 w-3.5" /> {copied ? "Link copied" : "Copy share link"}
       </button>
+      </div>
 
       {state.error && (
         <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
@@ -191,6 +213,7 @@ export default function SidePanel() {
         </div>
       )}
 
+      <div className={optional}>
       <SavedRoutes />
 
       <footer className="border-t border-zinc-200 pt-3 text-[10.5px] leading-relaxed text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
@@ -205,7 +228,18 @@ export default function SidePanel() {
           <>Click points on the map to drop waypoints. The route follows the road network between them.</>
         )}
       </footer>
+      </div>
     </aside>
+  );
+}
+
+function IconButton({ className = "", ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={`grid h-10 w-10 place-items-center rounded-md text-zinc-600 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 md:h-7 md:w-7 dark:text-zinc-300 dark:hover:bg-zinc-800 ${className}`}
+    />
   );
 }
 

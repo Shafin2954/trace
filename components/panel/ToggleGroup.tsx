@@ -31,7 +31,7 @@ export default function ToggleGroup<T extends string>({
               type="button"
               onClick={() => onChange(opt.value)}
               className={cn(
-                "flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition",
+                "flex-1 inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-2.5 text-xs md:py-1.5 font-medium transition",
                 active
                   ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-700 dark:text-white"
                   : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100",
