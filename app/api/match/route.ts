@@ -36,7 +36,7 @@ export async function POST(req: Request) {
   const data = await upstream.json();
   const matching = data.matchings?.[0];
   if (!matching) {
-    return NextResponse.json({ error: "no match", coordinates: [], distance: 0 }, { status: 200 });
+    return NextResponse.json({ error: "no match", geometry: [], distance: 0 }, { status: 200 });
   }
   return NextResponse.json({
     geometry: matching.geometry.coordinates,
