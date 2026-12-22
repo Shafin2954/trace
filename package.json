@@ -1,5 +1,5 @@
 {
-  "name": "anything",
+  "name": "trace",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -14,9 +14,9 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.21.0",
     "mapbox-gl": "^3.25.0",
-    "next": "16.2.9",
-    "react": "19.2.4",
-    "react-dom": "19.2.4",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tailwind-merge": "^3.6.0",
     "zustand": "^5.0.14"
   },
@@ -24,11 +24,11 @@
     "@tailwindcss/postcss": "^4",
     "@types/mapbox__polyline": "^1.0.5",
     "@types/mapbox-gl": "^3.4.1",
-    "@types/node": "^20",
+    "@types/node": "^22.20.8",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.9",
+    "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
     "typescript": "^5"

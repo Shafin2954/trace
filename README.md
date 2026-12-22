@@ -1,5 +1,9 @@
 # Trace
 
+**Live:** https://trace-route-planner.netlify.app/
+
+![A walking route across Midtown Manhattan with its distance and elevation profile](docs/screenshot.webp)
+
 Draw a route by hand on the map and watch it snap to real roads and trails. Designed for runners, hikers, and cyclists planning custom loops where Google Maps' "fastest route" isn't useful.
 
 Three interaction modes:
@@ -27,13 +31,13 @@ Next.js 16 App Router · TypeScript · Tailwind v4 · Mapbox GL JS v3 · Zustand
 ## Local development
 
 1. `cp .env.example .env.local` and drop in your Mapbox public token in both `MAPBOX_TOKEN` and `NEXT_PUBLIC_MAPBOX_TOKEN`. Get a free one at https://account.mapbox.com/access-tokens.
-2. `npm install`
+2. `npm install` (Node 22 or newer)
 3. `npm run dev` → http://localhost:3000
 4. `npm test` runs the unit tests (Node's built-in runner via `tsx`): spur trimming, loop convergence on a synthetic street grid, undo, and share-link round-trips.
 
 ## Deploy
 
-Push to GitHub, import to Vercel, set the two env vars in the project settings, deploy.
+The live site runs on Netlify, using the settings in `netlify.toml`. To host your own copy, import the repo there (or on Vercel) and set the two env vars in the project settings.
 
 ## Layout
 
