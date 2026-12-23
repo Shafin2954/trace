@@ -58,3 +58,7 @@ lib/
   pace.ts         time estimates per activity
 tests/            node:test unit tests
 ```
+
+## Licence
+
+[MIT](LICENSE)
