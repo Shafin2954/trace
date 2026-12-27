@@ -1,0 +1,1 @@
+A running loop around part of Central Park in Trace, with its distance, time and elevation

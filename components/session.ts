@@ -5,7 +5,7 @@ import { fromHash, toHash } from "@/lib/geo/hash";
 import { fetchProfile } from "@/lib/geo/elevation";
 import { cancelPending } from "@/lib/route/engine";
 import { mergedLine, routeStart } from "@/lib/route/edit";
-import { claim, isMine, readPrefs, writeDraft, writePrefs } from "@/lib/storage";
+import { claim, isMine, listSavedRoutes, readPrefs, writeDraft, writePrefs } from "@/lib/storage";
 import { useTrace } from "@/lib/store";
 
 /** Things that keep the store, the URL and this browser's storage in step. */
@@ -29,7 +29,9 @@ function openHash() {
   // so a stray tap can't change it.
   const mine = isMine(hash);
   claim(mine ? hash : null);
-  const next = { segments: route.segments, pin: null, name: route.name };
+  // The same route under "Your routes", so saving again updates it.
+  const saved = mine ? listSavedRoutes().find((r) => r.hash === toHash(route.segments, route.activity, route.name || r.name)) : null;
+  const next = { segments: route.segments, pin: null, name: route.name, savedId: saved?.id ?? null };
   if (segments.length > 0) commit(next);
   else set(next);
   set({ activity: route.activity, view: mine ? "edit" : "shared", notice: null, loopStart: routeStart(route.segments) });

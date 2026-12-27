@@ -14,6 +14,7 @@ export function clearArea() {
     if (r.width === 0) continue;
     if (el.dataset.covers === "top") out.top = Math.max(out.top, r.bottom + margin / 2);
     if (el.dataset.covers === "bottom") out.bottom = Math.max(out.bottom, h - r.top + margin / 2);
+    if (el.dataset.covers === "right") out.right = Math.max(out.right, w - r.left + margin / 2);
     if (el.dataset.covers === "left") out.left = Math.max(out.left, r.right + margin / 2);
   }
   // Always leave something to fit into, or Mapbox gives up.

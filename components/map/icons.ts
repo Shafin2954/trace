@@ -5,10 +5,10 @@ import type { Map as MapboxMap } from "mapbox-gl";
  * start, a double circle for the finish, and both together when they're the
  * same place.
  */
-export type Ink = { line: string; casing: string; arrow: string };
+export type Ink = { line: string; casing: string; arrow: string; text: string };
 
-export const LIGHT_INK: Ink = { line: "#b4147e", casing: "#ffffff", arrow: "#ffffff" };
-export const DARK_INK: Ink = { line: "#ff6bbe", casing: "#120810", arrow: "#120810" };
+export const LIGHT_INK: Ink = { line: "#b4147e", casing: "#ffffff", arrow: "#ffffff", text: "#13231d" };
+export const DARK_INK: Ink = { line: "#ff6bbe", casing: "#120810", arrow: "#120810", text: "#e8f0ec" };
 
 const S = 72;
 

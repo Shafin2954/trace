@@ -67,6 +67,23 @@ export function sliceRoute(segments: Segment[], from: number, to: number): Segme
   return out;
 }
 
+/** Add a join `at` metres along without changing the line. Also gives the new anchor's index. */
+export function splitRoute(segments: Segment[], at: number): [Segment[], number] {
+  let from = 0;
+  for (let i = 0; i < segments.length; i++) {
+    const s = segments[i];
+    const len = lineLength(s.coords);
+    const d = at - from;
+    if (d < len - 1) {
+      if (d < 1) return [segments, i];
+      const halves = [sliceLine(s.coords, 0, d), sliceLine(s.coords, d, len)].map((c) => makeSegment(s.mode, s.profile, c));
+      return [[...segments.slice(0, i), ...joinLegs(halves), ...segments.slice(i + 1)], i + 1];
+    }
+    from += len;
+  }
+  return [segments, segments.length];
+}
+
 export type Anchor = { index: number; dist: number; coord: LngLat };
 
 /** Draggable points: the start, each join between legs, and the end (unless it's the start again). */

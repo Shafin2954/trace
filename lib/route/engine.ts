@@ -1,12 +1,13 @@
 import type { Activity, LngLat, Mode, Segment } from "@/types";
 import { ACTIVITY_TO_PROFILE } from "@/types";
-import { haversine, lineLength } from "@/lib/geo/distance";
+import { formatDistance, haversine, lineLength } from "@/lib/geo/distance";
 import { fetchProfile } from "@/lib/geo/elevation";
 import type { SharedRoute } from "@/lib/geo/hash";
 import { dedupe, nearestOnLine, samePoint } from "@/lib/geo/line";
 import { generateLoop } from "@/lib/loop/generate";
 import { fetchMatch, fetchRoute, ServiceError } from "@/lib/mapbox/client";
 import { randomSeed } from "@/lib/random";
+import { readPrefs, writePrefs } from "@/lib/storage";
 import { currentLoops, useTrace, type LoopOption } from "@/lib/store";
 import {
   anchorRange,
@@ -21,6 +22,7 @@ import {
   routeEnd,
   routeStart,
   sliceRoute,
+  splitRoute,
   totalDistance,
 } from "./edit";
 import { traceStroke } from "./stroke";
@@ -75,13 +77,22 @@ async function routed(points: LngLat[], signal: AbortSignal, profile = profileNo
 
 /* ── Drawing and points ─────────────────────────────────────────────────── */
 
-export function addPoint(p: LngLat) {
+/** Further than this and it's a new route, not more of the old one. */
+const FAR_STROKE_M = 20_000;
+const FAR_POINT_M = 100_000;
+
+/** `fresh` starts a new route instead of adding to the one there. */
+export function addPoint(p: LngLat, fresh = false) {
   const profile = profileNow();
   return enqueue(async (signal) => {
     const { segments, pin } = get();
     const from = routeEnd(segments) ?? pin;
-    if (!from) {
-      get().commit({ pin: p });
+    if (!from || fresh) {
+      get().commit({ pin: p, ...(fresh ? { segments: [], name: "", savedId: null } : {}) });
+      return;
+    }
+    if (haversine(from, p) > FAR_POINT_M) {
+      offerFresh("That's a long way from your route.", () => addPoint(p, true));
       return;
     }
     const leg = makeSegment("waypoint", profile, await routed([from, p], signal, profile));
@@ -89,13 +100,52 @@ export function addPoint(p: LngLat) {
   });
 }
 
-/** Turn a finished stroke into route: a new stretch, or a replacement for one it was drawn over. */
-export function addStroke(raw: LngLat[], metersPerPixel: number) {
+function offerFresh(text: string, run: () => void) {
+  get().notify("error", text, { label: "Start a new route here", run });
+}
+
+/** Put a point on the line where it was tapped, changing nothing else. Returns its number. */
+export function insertPoint(at: number): number {
+  const { segments } = get();
+  const [next, index] = splitRoute(segments, at);
+  if (next !== segments) get().commit({ segments: next });
+  return index;
+}
+
+/**
+ * Which end of the route a stroke carries on from. Drawing out from the start,
+ * or in towards either end, is as clear a wish as drawing on from the finish.
+ */
+function attach(stroke: LngLat[], start: LngLat | null, end: LngLat | null, reachM: number) {
+  const [first, last] = [stroke[0], stroke[stroke.length - 1]];
+  const near = (a: LngLat, b: LngLat | null) => b !== null && haversine(a, b) <= reachM;
+  if (near(first, end)) return { to: "end", flip: false, closes: start !== end && near(last, start) };
+  if (near(last, end)) return { to: "end", flip: true, closes: start !== end && near(first, start) };
+  if (near(last, start)) return { to: "start", flip: false, closes: false };
+  if (near(first, start)) return { to: "start", flip: true, closes: false };
+  return { to: "end", flip: false, closes: false };
+}
+
+/**
+ * Turn a finished stroke into route: more of it at either end, or a replacement
+ * for a stretch it was drawn over. `fresh` starts a new route instead.
+ */
+export function addStroke(raw: LngLat[], metersPerPixel: number, fresh = false) {
   const profile = profileNow();
   return enqueue(async (signal) => {
     get().set({ stroke: raw });
     try {
-      const { segments, pin } = get();
+      const { segments, pin } = fresh ? { segments: [], pin: null } : get();
+      const reach = Math.max(25, metersPerPixel * 24);
+      const stretch = redrawnStretch(segments, raw, reach);
+      const start = routeStart(segments) ?? pin;
+      const end = routeEnd(segments) ?? pin;
+      const join = attach(raw, start, end, reach);
+      if (!stretch && end && haversine(end, raw[0]) > FAR_STROKE_M && join.to === "end" && !join.flip) {
+        offerFresh("That's a long way from your route.", () => addStroke(raw, metersPerPixel, true));
+        get().set({ stroke: [] });
+        return;
+      }
       const services = {
         match: (points: LngLat[], radius: number, s?: AbortSignal) => fetchMatch(points, profile, radius, s),
         route: (points: LngLat[], s?: AbortSignal) => fetchRoute(points, profile, s),
@@ -103,8 +153,6 @@ export function addStroke(raw: LngLat[], metersPerPixel: number) {
       const traced = await traceStroke(raw, metersPerPixel, services, signal);
       signal.throwIfAborted();
 
-      const reach = Math.max(25, metersPerPixel * 24);
-      const stretch = redrawnStretch(segments, raw, reach);
       let straightM = traced.straightM;
       const connect = async (a: LngLat, b: LngLat): Promise<LngLat[]> => {
         const gap = haversine(a, b);
@@ -120,6 +168,7 @@ export function addStroke(raw: LngLat[], metersPerPixel: number) {
       };
 
       let next: Segment[];
+      let joinedM = 0;
       if (stretch?.across) {
         // Over the start of a loop: keep the middle, and start again where the new line passes the old start.
         const backwards = stretch.from < stretch.to;
@@ -148,16 +197,42 @@ export function addStroke(raw: LngLat[], metersPerPixel: number) {
         next = joinLegs([...head, makeSegment("freehand", profile, [...lead, ...coords, ...exit]), ...tail]);
         if (isClosed(segments)) next = closeExactly(next);
       } else {
-        const from = routeEnd(segments) ?? pin;
-        const lead = from ? await connect(from, traced.coords[0]) : [];
-        next = joinLegs([...segments, makeSegment("freehand", profile, [...lead, ...traced.coords])]);
+        const coords = join.flip ? [...traced.coords].reverse() : traced.coords;
+        const [a, b] = join.to === "end" ? [end, coords[0]] : [coords[coords.length - 1], start!];
+        const unjoined = straightM;
+        const link = a ? await connect(a, b) : [];
+        if (straightM > unjoined && straightM - unjoined > 50) {
+          // Never invent a line across a river to hold two bits of route together.
+          offerFresh("There's no way by road or path from your route to there.", () => addStroke(raw, metersPerPixel, true));
+          get().set({ stroke: [] });
+          return;
+        }
+        if (join.to === "end") {
+          const home = join.closes ? await connect(coords[coords.length - 1], start!) : [];
+          next = joinLegs([...segments, makeSegment("freehand", profile, [...link, ...coords, ...home])]);
+          if (join.closes) next = closeExactly(next);
+        } else {
+          next = joinLegs([makeSegment("freehand", profile, [...coords, ...link]), ...segments]);
+        }
+        joinedM = lineLength(link);
       }
-      get().commit({ segments: next, pin: null, settle: { from: raw, to: traced.coords } });
+      get().commit({
+        segments: next,
+        pin: null,
+        settle: { from: raw, to: traced.coords },
+        ...(fresh ? { name: "", savedId: null } : {}),
+      });
       get().set({ stroke: [] });
       if (straightM > 50) {
         get().notify("info", "Part of this has no road or path, so it's joined by a straight line.", { label: "Undo", run: undo });
       } else if (!traced.faithful) {
         get().notify("info", "The roads here don't follow your line closely.", { label: "Undo", run: undo });
+      } else if (joinedM > Math.max(300, lineLength(traced.coords))) {
+        const { units } = get();
+        get().notify("info", `Added ${formatDistance(joinedM, units)} ${units} to join your line to the route.`, { label: "Undo", run: undo });
+      } else if (!readPrefs().hinted) {
+        writePrefs({ hinted: true });
+        get().notify("info", "Not quite right? Draw over any part to replace it.");
       }
     } catch (err) {
       // Leave a failed drawing up for a moment: it shows what the message is about.
@@ -364,7 +439,7 @@ export function clearRoute() {
   cancelPending();
   const { segments, pin, mode, loopStart, set, commit, notify } = get();
   if (segments.length === 0 && !pin) return;
-  commit({ segments: [], pin: null, name: "" });
+  commit({ segments: [], pin: null, name: "", savedId: null });
   set({ loopStart: mode === "loop" ? loopStart : null });
   notify("info", "Route cleared.", { label: "Undo", run: undo });
 }
@@ -372,14 +447,14 @@ export function clearRoute() {
 /** Leave a shared route for an empty map. Undo brings it back. */
 export function startNew() {
   cancelPending();
-  get().commit({ segments: [], pin: null, name: "" });
+  get().commit({ segments: [], pin: null, name: "", savedId: null });
   get().set({ view: "edit", mode: "freehand", notice: null, loopStart: null });
 }
 
-export function loadRoute(route: SharedRoute) {
+export function loadRoute(route: SharedRoute, savedId: string | null = null) {
   cancelPending();
   const { commit, set, fitTo } = get();
-  commit({ segments: route.segments, pin: null, name: route.name, activity: route.activity });
+  commit({ segments: route.segments, pin: null, name: route.name, activity: route.activity, savedId });
   set({ view: "edit", notice: null, loopStart: routeStart(route.segments) });
   fitTo(mergedLine(route.segments));
 }
@@ -410,7 +485,7 @@ export function findLoops(targetM: number) {
         climbM: null,
       }));
       const segment = makeSegment("loop", profile, options[0].coords);
-      commit({ segments: [segment], pin: null, loops: { segmentId: segment.id, picked: 0, options } });
+      commit({ segments: [segment], pin: null, loops: { segmentId: segment.id, picked: 0, options, targetM } });
       // Snap the start to the road, unless it has been moved in the meantime.
       if (get().loopStart === start) set({ loopStart: options[0].coords[0] });
       fitTo(options.flatMap((o) => o.coords));

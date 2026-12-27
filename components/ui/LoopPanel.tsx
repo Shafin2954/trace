@@ -4,7 +4,7 @@ import { useState } from "react";
 import { LocateFixed, Minus, Plus } from "lucide-react";
 import { Button } from "./controls";
 import { cn } from "@/lib/cn";
-import { currentLoops, useTrace, type LoopOption } from "@/lib/store";
+import { currentLoops, loopsAreOld, useTrace, type LoopOption } from "@/lib/store";
 import { cancelPending, findLoops, pickLoop } from "@/lib/route/engine";
 import { formatDistance, formatHeight, METERS } from "@/lib/geo/distance";
 import { estimateSeconds, formatDuration } from "@/lib/pace";
@@ -41,6 +41,10 @@ export default function LoopPanel({ compact }: { compact?: boolean }) {
   const [adjusting, setAdjusting] = useState(false);
   const folded = compact && loops !== null && !progress && !adjusting;
 
+  const oldStart = useTrace((s) => loopsAreOld(s).start);
+  const oldDistance = useTrace((s) => loopsAreOld(s).distance);
+  const old = oldStart || oldDistance;
+
   const range = RANGES[units][activity];
   const clamp = (v: number) => Math.min(range.max, Math.max(range.min, v));
   const value = clamp(targetM / METERS[units]);
@@ -65,10 +69,10 @@ export default function LoopPanel({ compact }: { compact?: boolean }) {
   if (folded) {
     return (
       <section aria-label="Loop" className="space-y-2">
-        <LoopList options={loops.options} picked={loops.picked} units={units} />
+        <LoopList options={loops.options} picked={loops.picked} units={units} old={old} activity={activity} />
         <div className="grid grid-cols-2 gap-2">
-          <Button look="line" onClick={() => void find()}>
-            Find others
+          <Button look={old ? "primary" : "line"} onClick={() => void find()}>
+            {old ? "Find from here" : "Find others"}
           </Button>
           <Button look="line" onClick={() => setAdjusting(true)}>
             Change {show(value)} {units}
@@ -84,7 +88,7 @@ export default function LoopPanel({ compact }: { compact?: boolean }) {
         <Button look="line" icon aria-label={`Shorter by ${range.step} ${units}`} off={value <= range.min} onClick={() => nudge(-1)}>
           <Minus className="size-4" aria-hidden />
         </Button>
-        <label className="flex min-w-0 flex-1 items-baseline justify-center gap-1">
+        <label className="flex min-w-0 flex-1 flex-wrap items-baseline justify-center gap-1">
           <span className="sr-only">Loop distance in {units === "km" ? "kilometres" : "miles"}</span>
           <input
             inputMode="decimal"
@@ -139,12 +143,20 @@ export default function LoopPanel({ compact }: { compact?: boolean }) {
       ) : (
         <Button look="primary" className="w-full" off={locating} onClick={() => void find()}>
           {!loopStart && <LocateFixed className="size-4" aria-hidden />}
-          {!loopStart ? (locating ? "Finding you…" : "Start from my location") : loops ? "Find other loops" : `Find ${show(value)} ${units} loops`}
+          {!loopStart
+            ? locating
+              ? "Finding you…"
+              : "Start from my location"
+            : !loops || oldDistance
+              ? `Find ${show(value)} ${units} loops`
+              : oldStart
+                ? "Find loops from here"
+                : "Find other loops"}
         </Button>
       )}
 
       {loops ? (
-        <LoopList options={loops.options} picked={loops.picked} units={units} />
+        <LoopList options={loops.options} picked={loops.picked} units={units} old={old} />
       ) : (
         <p className="text-[0.8125rem]/[1.125rem] font-medium text-ink-2">
           {loopStart ? "Tap the map to start somewhere else." : "Or tap the map where you want to start."}
@@ -154,9 +166,19 @@ export default function LoopPanel({ compact }: { compact?: boolean }) {
   );
 }
 
-function LoopList({ options, picked, units }: { options: LoopOption[]; picked: number; units: Units }) {
+type ListProps = {
+  options: LoopOption[];
+  picked: number;
+  units: Units;
+  /** The start or distance has changed since these were found. */
+  old: boolean;
+  /** Adds how long each takes, for where the stats strip isn't showing. */
+  activity?: Activity;
+};
+
+function LoopList({ options, picked, units, old, activity }: ListProps) {
   return (
-    <ul aria-label="Loops found" className="space-y-1">
+    <ul aria-label={old ? "Loops found earlier" : "Loops found"} className={cn("space-y-1", old && "opacity-60")}>
       {options.map((o, i) => (
         <li key={i}>
           <button
@@ -171,6 +193,7 @@ function LoopList({ options, picked, units }: { options: LoopOption[]; picked: n
             <span className="font-bold">
               {formatDistance(o.distanceM, units)} {units}
             </span>
+            {activity && <span className="font-medium">{formatDuration(estimateSeconds(o.distanceM, activity))}</span>}
             <span className="font-medium">{o.climbM === null ? "" : `${formatHeight(o.climbM, units)} climb`}</span>
             <span className="font-medium text-ink-2">{caveat(o, units)}</span>
           </button>

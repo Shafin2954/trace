@@ -49,7 +49,7 @@ export function Choice<T extends string>({
           <label
             key={o.value}
             className={cn(
-              "relative flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 px-3 text-sm font-semibold whitespace-nowrap",
+              "relative flex min-h-11 flex-1 cursor-pointer items-center justify-center gap-2 px-3 text-sm @max-xs/sheet:px-1 font-semibold whitespace-nowrap",
               "has-[:focus-visible]:outline-3 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-course",
               look === "tabs"
                 ? "min-h-[3.25rem] text-ink-2 hover:text-ink has-[:checked]:text-ink after:absolute after:inset-x-2 after:bottom-0 after:h-1 has-[:checked]:after:bg-course forced-colors:has-[:checked]:after:bg-[Highlight]"

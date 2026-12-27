@@ -6,7 +6,7 @@ import { fromHash, toHash } from "@/lib/geo/hash";
 import { encodePolyline } from "@/lib/geo/polyline";
 import { pointAt } from "@/lib/geo/line";
 import { pickZoom, sampleElevations, toPixel } from "@/lib/geo/terrain";
-import { claim, isMine, listSavedRoutes, readDraft, readPrefs, readSetAside, saveRoute, writeDraft } from "@/lib/storage";
+import { claim, isMine, listSavedRoutes, readDraft, readPrefs, readSetAside, saveRoute, updateRoute, writeDraft } from "@/lib/storage";
 import { totalDistance } from "@/lib/route/edit";
 import { at, line, seg } from "./helpers";
 
@@ -88,9 +88,16 @@ describe("storage", () => {
   });
 
   it("says when a route couldn't be saved", () => {
-    assert.equal(saveRoute("a", "x", 1), true);
+    assert.ok(saveRoute("a", "x", 1));
     full = true;
-    assert.equal(saveRoute("b", "x", 1), false);
+    assert.equal(saveRoute("b", "x", 1), null);
+  });
+
+  it("saves changes over the same entry", () => {
+    const id = saveRoute("a", "x", 1)!;
+    saveRoute("b", "y", 2);
+    assert.equal(updateRoute(id, { name: "a2", hash: "z", distanceM: 3 }), true);
+    assert.deepEqual(listSavedRoutes().map((r) => r.name).sort(), ["a2", "b"]);
   });
 
   const hash = (m: number) => toHash([seg("waypoint", [0, 0], [m, 0])], "run");

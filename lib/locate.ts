@@ -4,9 +4,16 @@ import { useTrace } from "@/lib/store";
 /** Show where the person is; in Loop mode, start from there. */
 export function locate(): Promise<void> {
   const { notify, set, flyTo } = useTrace.getState();
+  const instead = {
+    label: "Search instead",
+    run: () => {
+      set({ notice: null });
+      document.getElementById("search")?.showPopover();
+    },
+  };
   return new Promise((resolve) => {
     if (!("geolocation" in navigator)) {
-      notify("error", "This browser can't share your location. Search for a place instead.");
+      notify("error", "This browser can't share your location.", instead);
       return resolve();
     }
     navigator.geolocation.getCurrentPosition(
@@ -21,8 +28,9 @@ export function locate(): Promise<void> {
         notify(
           "error",
           err.code === err.PERMISSION_DENIED
-            ? "Location is turned off for this site. Search for a place instead."
-            : "Couldn't find your location. Search for a place instead.",
+            ? "Location is turned off for this site."
+            : "Couldn't find your location.",
+          instead,
         );
         resolve();
       },

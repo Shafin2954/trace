@@ -4,7 +4,7 @@ import { useEffect, useMemo } from "react";
 import type { ExpressionSpecification, GeoJSONSource, Map as MapboxMap } from "mapbox-gl";
 import { useMap } from "./MapContext";
 import { courseImages, DARK_INK, LIGHT_INK, markerImage, type Ink } from "./icons";
-import { currentLoops, useTrace } from "@/lib/store";
+import { currentLoops, loopsAreOld, useTrace } from "@/lib/store";
 import { anchorsOf, isClosed, mergedLine } from "@/lib/route/edit";
 import { bearing, METERS } from "@/lib/geo/distance";
 import { cumulative, pointAt } from "@/lib/geo/line";
@@ -15,7 +15,7 @@ export const ROUTE_LAYER = "trace-route-line";
 export const LOOPS_LAYER = "trace-loops-hit";
 const SETTLE_MS = 420;
 
-const SOURCES = ["route", "loops", "stroke", "ghost", "pins", "markers", "hover", "here"] as const;
+const SOURCES = ["route", "loops", "stroke", "ghost", "pins", "markers", "hover", "found", "here"] as const;
 type Source = (typeof SOURCES)[number];
 const src = (s: Source) => `trace-${s}`;
 
@@ -96,6 +96,7 @@ function addLayers(map: MapboxMap) {
     layout: { "icon-image": ["get", "icon"], "icon-rotate": ["get", "turn"], "icon-allow-overlap": true, "icon-ignore-placement": true },
   });
   map.addLayer({ id: "trace-hover", type: "circle", source: src("hover"), paint: { "circle-radius": 7, "circle-color": ink.line, "circle-stroke-color": ink.casing, "circle-stroke-width": 3 } });
+  map.addLayer({ id: "trace-found", type: "circle", source: src("found"), paint: { "circle-radius": 6, "circle-color": ink.text, "circle-stroke-color": ink.casing, "circle-stroke-width": 3 } });
   map.addLayer({ id: "trace-here", type: "circle", source: src("here"), paint: { "circle-radius": 7, "circle-color": "#1f6fd1", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 } });
 }
 
@@ -148,9 +149,20 @@ function paintLoops(map: MapboxMap) {
 }
 
 function paintRest(map: MapboxMap) {
-  const { stroke, here } = useTrace.getState();
+  const { stroke, here, found } = useTrace.getState();
   setData(map, "stroke", stroke.length > 1 ? collect([lineOf(stroke)]) : none);
   setData(map, "here", here ? collect([pointOf(here)]) : none);
+  setData(map, "found", found ? collect([pointOf(found)]) : none);
+}
+
+/** Loops found from somewhere else step back once the start has moved. */
+function paintFade(map: MapboxMap) {
+  if (!map.getLayer(ROUTE_LAYER)) return;
+  const state = useTrace.getState();
+  const k = state.mode === "loop" && loopsAreOld(state).start ? 0.4 : 1;
+  for (const [id, opacity] of [[ROUTE_LAYER, 1], ["trace-route-casing", 1], ["trace-loops-line", 0.5], ["trace-loops-casing", 0.9]] as const) {
+    map.setPaintProperty(id, "line-opacity", opacity * k);
+  }
 }
 
 function paintAll(map: MapboxMap) {
@@ -159,6 +171,7 @@ function paintAll(map: MapboxMap) {
   paintPins(map);
   paintLoops(map);
   paintRest(map);
+  paintFade(map);
 }
 
 export default function RouteLayers() {
@@ -173,7 +186,9 @@ export default function RouteLayers() {
   const loops = useTrace((s) => s.loops);
   const stroke = useTrace((s) => s.stroke);
   const here = useTrace((s) => s.here);
+  const found = useTrace((s) => s.found);
   const hoverDist = useTrace((s) => s.hoverDist);
+  const old = useTrace((s) => s.mode === "loop" && loopsAreOld(s).start);
 
   // A style change (theme or basemap) drops every custom source and layer, so
   // re-add ours whenever the style reports in without them.
@@ -227,7 +242,8 @@ export default function RouteLayers() {
 
   useEffect(() => paintPins(map), [map, pin, mode, view, loopStart]);
   useEffect(() => paintLoops(map), [map, loops, segments, mode]);
-  useEffect(() => paintRest(map), [map, stroke, here]);
+  useEffect(() => paintRest(map), [map, stroke, here, found]);
+  useEffect(() => paintFade(map), [map, old]);
 
   const cum = useMemo(() => cumulative(mergedLine(segments)), [segments]);
   useEffect(() => {

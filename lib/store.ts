@@ -15,7 +15,7 @@ export type LoopOption = {
 /** What undo and redo step between. */
 type Snapshot = { segments: Segment[]; pin: LngLat | null } & Whole;
 /** Only steps that replace the whole route touch these, so undoing a leg doesn't undo a rename. */
-type Whole = { name?: string; activity?: Activity };
+type Whole = { name?: string; activity?: Activity; savedId?: string | null };
 
 type State = {
   /** False until saved preferences and any shared link have been read. */
@@ -27,6 +27,8 @@ type State = {
   /** A first point with no route from it yet. */
   pin: LngLat | null;
   name: string;
+  /** The saved route this one was opened from or saved as. */
+  savedId: string | null;
   past: Snapshot[];
   future: Snapshot[];
 
@@ -47,13 +49,15 @@ type State = {
   hoverDist: number | null;
   camera: CameraRequest | null;
   here: LngLat | null;
+  /** The place last searched for, until something is drawn. */
+  found: LngLat | null;
 
   elevation: { line: LngLat[]; profile: ElevationProfile | null } | null;
 
   loopStart: LngLat | null;
   loopTargetM: number;
   loopProgress: { round: number; of: number } | null;
-  loops: { segmentId: string; picked: number; options: LoopOption[] } | null;
+  loops: { segmentId: string; picked: number; options: LoopOption[]; targetM: number } | null;
 };
 
 type Actions = {
@@ -76,6 +80,7 @@ const before = (s: State, step: Partial<Snapshot>): Snapshot => ({
   pin: s.pin,
   ...(step.name === undefined ? {} : { name: s.name }),
   ...(step.activity === undefined ? {} : { activity: s.activity }),
+  ...(step.savedId === undefined ? {} : { savedId: s.savedId }),
 });
 
 export const useTrace = create<State & Actions>((set) => ({
@@ -84,6 +89,7 @@ export const useTrace = create<State & Actions>((set) => ({
   segments: [],
   pin: null,
   name: "",
+  savedId: null,
   past: [],
   future: [],
   mode: "freehand",
@@ -98,6 +104,7 @@ export const useTrace = create<State & Actions>((set) => ({
   hoverDist: null,
   camera: null,
   here: null,
+  found: null,
   elevation: null,
   loopStart: null,
   loopTargetM: 5000,
@@ -110,6 +117,7 @@ export const useTrace = create<State & Actions>((set) => ({
     set((s) => ({
       settle: null,
       hoverDist: null,
+      found: null,
       ...patch,
       past: [...s.past, before(s, patch)].slice(-HISTORY),
       future: [],
@@ -137,4 +145,15 @@ export const useTrace = create<State & Actions>((set) => ({
 /** The generated loops, while one of them is still the route on the map. */
 export function currentLoops(s: Pick<State, "loops" | "segments">) {
   return s.loops && s.segments.length === 1 && s.segments[0].id === s.loops.segmentId ? s.loops : null;
+}
+
+/** What has changed since the loops on offer were found. */
+export function loopsAreOld(s: Pick<State, "loops" | "segments" | "loopStart" | "loopTargetM">) {
+  const loops = currentLoops(s);
+  if (!loops) return { start: false, distance: false };
+  const from = s.segments[0].coords[0];
+  return {
+    start: s.loopStart !== null && (Math.abs(from[0] - s.loopStart[0]) > 1e-5 || Math.abs(from[1] - s.loopStart[1]) > 1e-5),
+    distance: Math.abs(s.loopTargetM - loops.targetM) > 1,
+  };
 }

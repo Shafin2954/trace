@@ -79,8 +79,8 @@ export default function DrawController() {
       const long = travelled >= MIN_STROKE_PX;
       discard();
       if (!long) {
-        useTrace.getState().notify("info", "Press and drag to draw. For single taps, use Points.", {
-          label: "Switch to Points",
+        useTrace.getState().notify("info", "Drag to draw, or tap with Points.", {
+          label: "Use Points",
           run: () => changeMode("waypoint"),
         });
         return;

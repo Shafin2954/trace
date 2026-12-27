@@ -32,7 +32,7 @@ export default function SearchBox({ autoFocus }: { autoFocus?: boolean }) {
 
   function go(place: Place, el: Element) {
     const { mode, set, flyTo } = useTrace.getState();
-    if (mode === "loop") set({ loopStart: place.center });
+    set(mode === "loop" ? { loopStart: place.center } : { found: place.center });
     flyTo(place.center, 14);
     setQ("");
     setFound(null);
@@ -56,7 +56,10 @@ export default function SearchBox({ autoFocus }: { autoFocus?: boolean }) {
         value={q}
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && results?.q === query && results.places[0]) go(results.places[0], e.currentTarget);
+          if (e.key !== "Enter") return;
+          // Closing hands focus back to the search button, which this same key press would open again.
+          e.preventDefault();
+          if (results?.q === query && results.places[0]) go(results.places[0], e.currentTarget);
         }}
         className="field"
       />

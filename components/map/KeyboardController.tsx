@@ -40,7 +40,7 @@ export default function KeyboardController() {
         const p = map.unproject([x, y]).toArray() as LngLat;
         if (state.mode === "loop") state.set({ loopStart: p });
         else void addPoint(p);
-      } else if (canvas.contains(e.target as Node)) {
+      } else if (e.target === canvas && /^(Arrow|[-+=]$)/.test(e.key)) {
         setAiming(true);
       }
     };
@@ -55,6 +55,10 @@ export default function KeyboardController() {
       window.removeEventListener("keydown", onKey);
     };
   }, [map]);
+
+  useEffect(() => {
+    map.getCanvas().toggleAttribute("data-aiming", aiming);
+  }, [map, aiming]);
 
   if (!aiming || !editing) return null;
   return (

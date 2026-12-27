@@ -17,6 +17,8 @@ export type Prefs = {
   basemap: Basemap;
   activity: Activity;
   view: { center: LngLat; zoom: number };
+  /** Has been told that drawing over a route replaces it. */
+  hinted: boolean;
 };
 
 const ROUTES = "trace.savedRoutes.v1";
@@ -61,7 +63,8 @@ function isSavedRoute(r: unknown): r is SavedRoute {
   );
 }
 
-export function saveRoute(name: string, hash: string, distanceM: number): boolean {
+/** Returns the new route's id, or null if there was no room for it. */
+export function saveRoute(name: string, hash: string, distanceM: number): string | null {
   const route: SavedRoute = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     name,
@@ -69,7 +72,11 @@ export function saveRoute(name: string, hash: string, distanceM: number): boolea
     distanceM,
     createdAt: Date.now(),
   };
-  return write(ROUTES, [route, ...listSavedRoutes()]);
+  return write(ROUTES, [route, ...listSavedRoutes()]) ? route.id : null;
+}
+
+export function updateRoute(id: string, patch: Pick<SavedRoute, "name" | "hash" | "distanceM">): boolean {
+  return write(ROUTES, listSavedRoutes().map((r) => (r.id === id ? { ...r, ...patch } : r)));
 }
 
 /** Put a deleted route back. */
@@ -90,6 +97,7 @@ export function readPrefs(): Partial<Prefs> {
   if (p.theme === "light" || p.theme === "dark") out.theme = p.theme;
   if (p.basemap === "streets" || p.basemap === "outdoors") out.basemap = p.basemap;
   if (p.activity === "walk" || p.activity === "run" || p.activity === "bike") out.activity = p.activity;
+  if (p.hinted === true) out.hinted = true;
   const v = p.view as Prefs["view"] | undefined;
   if (
     Array.isArray(v?.center) &&
@@ -165,6 +173,9 @@ export function claim(hash: string | null) {
     // Storage blocked: after a reload the route opens read-only, one tap from editing.
   }
 }
+
+/** Is this the route this tab is working on? */
+export const isClaimed = (hash: string) => hash === mine();
 
 /** Was this route made here, rather than sent by someone? */
 export function isMine(hash: string): boolean {

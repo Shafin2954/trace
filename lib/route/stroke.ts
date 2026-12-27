@@ -70,6 +70,9 @@ export async function traceStroke(
     const total = pieces.reduce((n, p) => n + lineLength(p.coords), 0);
     confidence = total > 0 ? pieces.reduce((n, p) => n + p.confidence * lineLength(p.coords), 0) / total : 0;
     ({ coords, straightM } = await bridge(pieces, points, route, signal));
+    // A wobble at a corner can match a few steps up a side street and back.
+    // Out-and-backs that were meant are longer than this on screen.
+    coords = trimSpurs(coords, Math.max(100, metersPerPixel * 32));
   } catch (err) {
     if (signal?.aborted) throw err;
     if (err instanceof ServiceError) outage = err;

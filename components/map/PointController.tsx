@@ -1,11 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { X } from "lucide-react";
 import type { MapMouseEvent } from "mapbox-gl";
 import { useMap } from "./MapContext";
 import { LOOPS_LAYER, setData } from "./RouteLayers";
 import { currentLoops, useTrace } from "@/lib/store";
-import { addPoint, backToStart, bendRoute, moveAnchor, pickLoop, removeAnchor } from "@/lib/route/engine";
+import { addPoint, backToStart, bendRoute, insertPoint, moveAnchor, pickLoop, removeAnchor } from "@/lib/route/engine";
 import { anchorRange, anchorsOf, grabRange, isClosed, mergedLine } from "@/lib/route/edit";
 import { haversine } from "@/lib/geo/distance";
 import { cumulative, nearestOnLine, pointAt } from "@/lib/geo/line";
@@ -156,8 +157,9 @@ export default function PointController() {
         return;
       }
       const hit = hitTest(e.point, touch);
-      if (hit?.kind === "anchor") {
-        setSelected({ index: hit.index, on: state.segments });
+      if (hit && hit.kind !== "loopStart") {
+        const index = hit.kind === "anchor" ? hit.index : insertPoint(hit.at);
+        setSelected({ index, on: useTrace.getState().segments });
         return;
       }
       setSelected(null);
@@ -210,6 +212,16 @@ function PointMenu({ index, onClose }: { index: number; onClose: () => void }) {
     };
   }, [map, coord]);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (ref.current?.contains(document.activeElement)) map.getCanvas().focus({ preventScroll: true });
+      onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [map, onClose]);
+
   if (!coord) return null;
   const act = (fn: () => void) => () => {
     fn();
@@ -222,7 +234,6 @@ function PointMenu({ index, onClose }: { index: number; onClose: () => void }) {
       role="group"
       aria-label="Selected point"
       className="panel absolute left-0 top-0 z-10 flex p-1"
-      onKeyDown={(e) => e.key === "Escape" && act(() => {})()}
     >
       {isEnd && !closed && (
         <button type="button" className="btn" onClick={act(() => void backToStart())}>
@@ -234,8 +245,13 @@ function PointMenu({ index, onClose }: { index: number; onClose: () => void }) {
           Remove point
         </button>
       )}
-      <button type="button" className="btn text-ink-2" onClick={act(() => {})}>
-        Close
+      {segments.length > 0 && !isEnd && (
+        <button type="button" className="btn" onClick={act(() => void addPoint(coord))}>
+          Route back to here
+        </button>
+      )}
+      <button type="button" className="btn btn-icon text-ink-2" aria-label="Close" onClick={act(() => {})}>
+        <X className="size-4" aria-hidden />
       </button>
     </div>
   );

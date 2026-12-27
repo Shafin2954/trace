@@ -125,7 +125,15 @@
   }
   .btn-icon {
     width: 2.75rem;
+    flex-shrink: 0;
     padding: 0;
+  }
+  /* Where space is fixed, large text goes onto another line rather than out of the panel. */
+  :is(.popover, .wraps) .btn {
+    white-space: normal;
+  }
+  .btn > svg {
+    flex-shrink: 0;
   }
   .field {
     min-height: 2.75rem;
@@ -164,6 +172,21 @@
   }
 }
 
+/* Not enough map left to stack the buttons, usually because the text is very large. */
+[data-short-map] .map-buttons {
+  flex-direction: row-reverse;
+  bottom: calc(var(--sheet-inset, 0px) + 40px);
+}
+[data-short-map] .map-buttons > * {
+  flex-direction: row;
+}
+[data-short-map] .wraps {
+  max-height: 50dvh;
+}
+[data-short-map] .notice {
+  right: 0.75rem;
+}
+
 /* A line that keeps moving while a route is being worked out. */
 .routing::before {
   content: "";
@@ -198,6 +221,7 @@
 @media (forced-colors: active) {
   .panel,
   .btn-line,
+  .btn-primary,
   .field {
     border: 1px solid;
   }
@@ -214,7 +238,11 @@
   bottom: var(--sheet-inset, 0px) !important;
   transition: bottom 160ms;
 }
-.mapboxgl-canvas:focus-visible {
+.mapboxgl-canvas {
+  outline: none;
+}
+/* Set while the map is being used from the keyboard. */
+.mapboxgl-canvas[data-aiming] {
   outline: 3px solid var(--course);
   outline-offset: -3px;
 }

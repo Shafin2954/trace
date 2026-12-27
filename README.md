@@ -2,19 +2,19 @@
 
 **Live:** https://trace-route-planner.netlify.app/
 
-![A walking route across Midtown Manhattan with its distance and elevation profile](docs/screenshot.webp)
+![A running loop around part of Central Park, with its distance, time, climb and elevation profile](docs/screenshot.webp)
 
 Draw a route by hand on the map and watch it settle onto real streets and trails. For runners, walkers and cyclists planning the route they want to do, where Google Maps' "fastest route" isn't useful.
 
 **Three ways to start**
 
-- **Draw** — press and drag across the map. The line snaps to the roads and paths beneath it. Lift, move the map, and carry on drawing from where you stopped.
+- **Draw** — press and drag across the map. The line snaps to the roads and paths beneath it. Lift, move the map, and carry on drawing from either end.
 - **Points** — tap places in order; the route follows the road network between them.
 - **Loop** — pick a start and a distance. Trace offers up to three different loops on real roads, each with its distance and climb.
 
 **Then make it yours**
 
-- Drag the line or any point to change it, remove a point, or draw over a stretch to replace just that part. Undo and redo cover everything, clearing included.
+- Draw over a stretch to replace just that part. In Points, drag the line or a point to change it, or tap the line to pin it there. Undo and redo cover everything, clearing included.
 - Finish back at the start, go out and back, or reverse the direction.
 - Distance, climb, time, an elevation profile you can scrub, and distance markers along the way.
 

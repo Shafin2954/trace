@@ -5,13 +5,14 @@ import { Bookmark, Copy, Download, EllipsisVertical, Search, Share2, Trash2, Wat
 import { Button, Choice, closePopover } from "./controls";
 import SearchBox from "./SearchBox";
 import { useProfile } from "./Stats";
+import { cn } from "@/lib/cn";
 import { useTrace } from "@/lib/store";
 import { formatDistance } from "@/lib/geo/distance";
 import { downloadFile, gpxFile } from "@/lib/geo/gpx";
 import { fromHash, MAX_NAME, toHash, type SharedRoute } from "@/lib/geo/hash";
 import { clearRoute, loadRoute, outAndBack, reverse } from "@/lib/route/engine";
 import { isClosed, mergedLine, totalDistance } from "@/lib/route/edit";
-import { deleteRoute, dropSetAside, listSavedRoutes, readSetAside, restoreRoute, saveRoute, type SavedRoute } from "@/lib/storage";
+import { deleteRoute, dropSetAside, listSavedRoutes, readSetAside, restoreRoute, saveRoute, updateRoute, type SavedRoute } from "@/lib/storage";
 
 /** Panels opened from the toolbar. They're native popovers, so Esc, outside clicks and focus return come free. */
 
@@ -67,6 +68,9 @@ export function ShareButton({ label = true }: { label?: boolean }) {
         <h2 className="text-lg font-bold">Take it with you</h2>
         <NameField />
         <ShareActions />
+        <div className="grid border-t border-rule pt-4">
+          <SaveButtons look="line" long />
+        </div>
       </div>
     </>
   );
@@ -141,16 +145,63 @@ function canShareFiles(file?: File): boolean {
 
 /* ── Saved routes ───────────────────────────────────────────────────────── */
 
-export function saveCurrent(): boolean {
-  const { segments, activity, name, notify } = useTrace.getState();
+/** Save the route: over the saved one it came from, unless `asNew`. */
+export function saveCurrent(asNew = false) {
+  const { segments, activity, name, savedId, notify, set } = useTrace.getState();
   const title = name.trim() || defaultName();
-  const ok = saveRoute(title, toHash(segments, activity, title), totalDistance(segments));
-  if (ok) notify("info", `Saved “${title}” in this browser.`);
-  else notify("error", "This browser is out of space, so the route wasn't saved. Copy the link instead.");
-  return ok;
+  const hash = toHash(segments, activity, title);
+  const distanceM = totalDistance(segments);
+  const existing = asNew ? undefined : listSavedRoutes().find((r) => r.id === savedId);
+  const id = existing ? updateRoute(existing.id, { name: title, hash, distanceM }) && existing.id : saveRoute(title, hash, distanceM);
+  if (!id) return notify("error", "This browser is out of space, so the route wasn't saved. Copy the link instead.");
+  set({ savedId: id });
+  notify("info", `Saved “${title}” in this browser.`);
 }
 
-export function RoutesButton({ label = true }: { label?: boolean }) {
+/** "new": never saved. "changed": differs from the saved one. "saved": nothing to do. */
+function useSaved(): "new" | "changed" | "saved" {
+  const segments = useTrace((s) => s.segments);
+  const activity = useTrace((s) => s.activity);
+  const name = useTrace((s) => s.name);
+  const savedId = useTrace((s) => s.savedId);
+  useTrace((s) => s.notice); // saving and deleting both end with one
+  if (!savedId || segments.length === 0) return "new";
+  const saved = listSavedRoutes().find((r) => r.id === savedId);
+  if (!saved) return "new";
+  return saved.hash === toHash(segments, activity, name.trim() || saved.name) ? "saved" : "changed";
+}
+
+export function SaveButtons({ look = "primary", onSaved, long }: { look?: "primary" | "line"; onSaved?: () => void; long?: boolean }) {
+  const state = useSaved();
+  const save = (asNew: boolean) => () => {
+    saveCurrent(asNew);
+    onSaved?.();
+  };
+  if (state === "changed") {
+    return (
+      <div className="grid grid-cols-2 gap-2">
+        <Button look={look} onClick={save(false)}>
+          Save changes
+        </Button>
+        <Button look="line" onClick={save(true)}>
+          Save as new
+        </Button>
+      </div>
+    );
+  }
+  const text = state === "saved" ? "Saved" : "Save";
+  return (
+    <Button look={look} off={state === "saved"} onClick={save(false)}>
+      <Bookmark className="size-4" aria-hidden />
+      {long ? `${text} in this browser` : text}
+    </Button>
+  );
+}
+
+/** `compact`: only the icon, or "Save" once there's something to. */
+export function RoutesButton({ compact }: { compact?: boolean }) {
+  const saved = useSaved();
+  const editing = useTrace((s) => s.view === "edit");
   const [routes, setRoutes] = useState<SavedRoute[]>([]);
   const units = useTrace((s) => s.units);
   const hasRoute = useTrace((s) => s.segments.length > 0);
@@ -165,7 +216,7 @@ export function RoutesButton({ label = true }: { label?: boolean }) {
   function open(route: SavedRoute, el: Element) {
     const restored = fromHash(route.hash);
     if (!restored) return useTrace.getState().notify("error", "That saved route is damaged and can't be opened.");
-    loadRoute({ ...restored, name: restored.name || route.name });
+    loadRoute({ ...restored, name: restored.name || route.name }, route.id);
     closePopover(el);
   }
 
@@ -187,10 +238,17 @@ export function RoutesButton({ label = true }: { label?: boolean }) {
 
   return (
     <>
-      <Button popoverTarget="routes" icon={!label}>
-        <Bookmark className="size-4" aria-hidden />
-        <span className={label ? undefined : "sr-only"}>Routes</span>
-      </Button>
+      {compact && hasRoute && editing ? (
+        <Button popoverTarget="routes" className="px-2.5">
+          <Bookmark className={cn("size-4", saved === "saved" && "fill-current")} aria-hidden />
+          {saved === "saved" ? "Saved" : "Save"}
+        </Button>
+      ) : (
+        <Button popoverTarget="routes" icon={compact}>
+          <Bookmark className="size-4" aria-hidden />
+          <span className={compact ? "sr-only" : undefined}>Routes</span>
+        </Button>
+      )}
       <div
         id="routes"
         popover="auto"
@@ -200,13 +258,9 @@ export function RoutesButton({ label = true }: { label?: boolean }) {
       >
         <h2 className="text-lg font-bold">Your routes</h2>
         {hasRoute && (
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <NameField />
-            </div>
-            <Button look="primary" onClick={() => saveCurrent() && refresh()}>
-              Save
-            </Button>
+          <div className="grid gap-2">
+            <NameField />
+            <SaveButtons onSaved={refresh} />
           </div>
         )}
         {unfinished && (
@@ -273,15 +327,15 @@ export function MoreButton({ shortcuts }: { shortcuts?: boolean }) {
         {editable && (
           <div className="-mx-1 -mt-1 grid gap-1 border-b border-rule pb-2">
             <Button className="justify-start" onClick={act(() => void reverse())}>
-              Reverse direction
+              Reverse the direction
             </Button>
             {open && (
               <Button className="justify-start" onClick={act(() => void outAndBack())}>
-                Come back the same way
+                Return the same way
               </Button>
             )}
             <Button className="justify-start" onClick={act(clearRoute)}>
-              Clear the map
+              Clear route
             </Button>
           </div>
         )}
@@ -315,6 +369,7 @@ export function MoreButton({ shortcuts }: { shortcuts?: boolean }) {
             { value: "mi", label: "Miles" },
           ]}
         />
+        <p className="text-[0.8125rem]/[1.125rem] font-medium text-ink-2">To replace part of a route, choose Draw and draw over it.</p>
         {shortcuts && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 border-t border-rule pt-3 text-[0.8125rem] font-medium text-ink-2">
             {[

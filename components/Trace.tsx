@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, LocateFixed, Minus, PenLine, Plus, Redo2, Repeat, Spline, Undo2, X } from "lucide-react";
+import { ChevronDown, ChevronUp, LocateFixed, Minus, PenLine, Plus, Redo2, Repeat, Search, Spline, Undo2, X } from "lucide-react";
 import CameraController from "./map/CameraController";
 import DrawController from "./map/DrawController";
 import KeyboardController from "./map/KeyboardController";
@@ -13,7 +13,7 @@ import { useElevationLookup, useSession } from "./session";
 import { Button, Choice } from "./ui/controls";
 import { useTouch, useWide } from "./ui/hooks";
 import LoopPanel from "./ui/LoopPanel";
-import { MoreButton, RoutesButton, saveCurrent, SearchButton, ShareActions, ShareButton } from "./ui/popovers";
+import { MoreButton, RoutesButton, SaveButtons, SearchButton, ShareActions, ShareButton } from "./ui/popovers";
 import SearchBox from "./ui/SearchBox";
 import { Profile, Stats, useProfile } from "./ui/Stats";
 import { cn } from "@/lib/cn";
@@ -23,8 +23,8 @@ import { locate } from "@/lib/locate";
 import { estimateSeconds, formatDuration } from "@/lib/pace";
 import { backToStart, changeActivity, changeMode, outAndBack, redo, startNew, undo } from "@/lib/route/engine";
 import { isClosed, mergedLine, totalDistance } from "@/lib/route/edit";
-import { claim, readDraft } from "@/lib/storage";
-import { useTrace } from "@/lib/store";
+import { claim, isClaimed, readDraft } from "@/lib/storage";
+import { currentLoops, useTrace } from "@/lib/store";
 import type { Activity, Mode } from "@/types";
 
 export default function Trace() {
@@ -33,7 +33,7 @@ export default function Trace() {
   const ready = useTrace((s) => s.ready);
   const wide = useWide();
   return (
-    <main className="relative h-full w-full overflow-hidden">
+    <main className="relative h-full w-full overflow-clip">
       <h1 className="sr-only">Trace route planner</h1>
       {/* Panels come before the map in the DOM, so the keyboard reaches them first. */}
       {ready && (
@@ -124,6 +124,9 @@ function PhoneLayout() {
   const mode = useTrace((s) => s.mode);
   const [hills, setHills] = useState(false);
   const sheet = useRef<HTMLElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  // The list of loops already says how long and hilly each one is.
+  const choosing = useTrace((s) => s.mode === "loop" && s.view === "edit" && currentLoops(s) !== null);
 
   // Keep Mapbox's logo and attribution, and our own map buttons, above the sheet.
   useEffect(() => {
@@ -134,14 +137,20 @@ function PhoneLayout() {
       const side = el.offsetWidth < window.innerWidth - 40;
       root.setProperty("--sheet-inset", side ? "0px" : `${el.offsetHeight}px`);
       el.dataset.covers = side ? "left" : "bottom";
+      // With very large text there isn't the height to stack the map buttons.
+      const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const top = bar.current?.getBoundingClientRect().bottom ?? 0;
+      document.documentElement.toggleAttribute("data-short-map", window.innerHeight - (side ? 0 : el.offsetHeight) - top < 13 * rem);
     };
     const watch = new ResizeObserver(update);
     watch.observe(el);
+    if (bar.current) watch.observe(bar.current);
     window.addEventListener("resize", update);
     return () => {
       watch.disconnect();
       window.removeEventListener("resize", update);
       root.removeProperty("--sheet-inset");
+      document.documentElement.removeAttribute("data-short-map");
     };
   }, []);
 
@@ -160,7 +169,8 @@ function PhoneLayout() {
   return (
     <>
       <div
-        className="pointer-events-none absolute inset-x-3 top-[calc(env(safe-area-inset-top)+0.75rem)] z-10 flex items-start justify-between gap-2 sheet-side:left-[23.5rem]"
+        ref={bar}
+        className="pointer-events-none absolute inset-x-3 top-[calc(env(safe-area-inset-top)+0.75rem)] z-10 flex flex-wrap items-start justify-between gap-2 sheet-side:left-[23.5rem]"
         data-covers="top"
       >
         <div className="panel pointer-events-auto flex">
@@ -168,7 +178,7 @@ function PhoneLayout() {
           {!shared && <ActivitySelect className="border-l border-rule" />}
         </div>
         <div className="panel pointer-events-auto flex">
-          <RoutesButton label={false} />
+          <RoutesButton compact />
           {!shared && <ShareButton label={false} />}
           <MoreButton />
         </div>
@@ -178,12 +188,13 @@ function PhoneLayout() {
         ref={sheet}
         aria-label="Route"
         className={cn(
-          "absolute inset-x-0 bottom-0 z-10 flex max-h-[60dvh] flex-col rounded-t-xl bg-sheet pb-[env(safe-area-inset-bottom)] shadow-panel",
+          "wraps @container/sheet absolute inset-x-0 bottom-0 z-20 flex max-h-[60dvh] flex-col rounded-t-xl bg-sheet pb-[env(safe-area-inset-bottom)] shadow-panel",
           "sheet-side:right-auto sheet-side:left-2 sheet-side:max-h-[calc(100dvh-0.5rem)] sheet-side:w-[22rem]",
           busy && "routing",
         )}
       >
-        <div className="absolute inset-x-3 bottom-full mb-3 flex justify-center">
+        {/* Beside the map buttons, not under them. */}
+        <div className="notice pointer-events-none absolute right-[4.25rem] bottom-full left-3 mb-3 flex justify-center sheet-side:right-3">
           <NoticeBar />
         </div>
         {!shared && <ModeSwitch className="shrink-0 border-b border-rule px-2" />}
@@ -193,7 +204,7 @@ function PhoneLayout() {
           ) : (
             <>
               {mode === "loop" && <LoopPanel compact />}
-              {hasRoute ? summary : mode !== "loop" && <Welcome compact />}
+              {hasRoute ? !choosing && summary : mode !== "loop" && <Welcome compact />}
               {hasRoute && mode !== "loop" && <FinishButtons />}
             </>
           )}
@@ -228,9 +239,10 @@ function ModeSwitch({ className }: { className?: string }) {
       value={mode}
       onChange={changeMode}
       options={[
-        { value: "freehand", label: "Draw", icon: <PenLine className="size-4" aria-hidden /> },
-        { value: "waypoint", label: "Points", icon: <Spline className="size-4" aria-hidden /> },
-        { value: "loop", label: "Loop", icon: <Repeat className="size-4" aria-hidden /> },
+        // On a narrow sheet with large text, the words matter more than the pictures.
+        { value: "freehand", label: "Draw", icon: <PenLine className="size-4 @max-xs/sheet:hidden" aria-hidden /> },
+        { value: "waypoint", label: "Points", icon: <Spline className="size-4 @max-xs/sheet:hidden" aria-hidden /> },
+        { value: "loop", label: "Loop", icon: <Repeat className="size-4 @max-xs/sheet:hidden" aria-hidden /> },
       ]}
     />
   );
@@ -279,7 +291,7 @@ function FinishButtons({ className }: { className?: string }) {
         Back to start
       </Button>
       <Button look="line" className="min-h-9 pointer-coarse:min-h-11" onClick={() => void outAndBack()}>
-        Return same way
+        Return the same way
       </Button>
     </div>
   );
@@ -291,9 +303,10 @@ function MapButtons({ wide }: { wide: boolean }) {
   return (
     <div
       className={cn(
-        "absolute z-10 flex flex-col gap-2",
+        "map-buttons absolute z-10 flex flex-col gap-2",
         wide ? "right-4 bottom-14" : "right-3 bottom-[calc(var(--sheet-inset,0px)+2.75rem)]",
       )}
+      data-covers="right"
     >
       <div className="panel flex flex-col">
         <Button icon aria-label="Show where I am" onClick={() => void locate()}>
@@ -327,7 +340,9 @@ function Welcome({ compact }: { compact?: boolean }) {
   // Read once: it's rewritten as soon as there's something new to keep.
   const [draft] = useState(() => {
     const hash = readDraft();
-    return hash ? { hash, route: fromHash(hash)! } : null;
+    // Having just cleared it, Undo is the way back.
+    if (!hash || (useTrace.getState().past.length > 0 && isClaimed(hash))) return null;
+    return { hash, route: fromHash(hash)! };
   });
   const units = useTrace((s) => s.units);
   const points = mode === "waypoint";
@@ -348,13 +363,27 @@ function Welcome({ compact }: { compact?: boolean }) {
         </p>
       </div>
       {!compact && <SearchBox />}
+      {!pin && (
+        <div className="flex flex-wrap gap-2">
+          <Button look="line" className="flex-[1_1_8.5rem]" onClick={() => void locate()}>
+            <LocateFixed className="size-4" aria-hidden />
+            Go to my location
+          </Button>
+          {compact && (
+            <Button look="line" className="flex-[1_1_8.5rem]" popoverTarget="search">
+              <Search className="size-4" aria-hidden />
+              Find a place
+            </Button>
+          )}
+        </div>
+      )}
       {draft && !pin && (
         <Button
           look="line"
           className="w-full"
           onClick={() => {
             const { set, fitTo } = useTrace.getState();
-            set({ segments: draft.route.segments, name: draft.route.name, activity: draft.route.activity });
+            set({ segments: draft.route.segments, name: draft.route.name, activity: draft.route.activity, savedId: null });
             claim(draft.hash);
             fitTo(mergedLine(draft.route.segments));
           }}
@@ -380,9 +409,7 @@ function SharedCard({ children }: { children?: React.ReactNode }) {
       {children}
       <ShareActions />
       <div className="grid grid-cols-2 gap-2">
-        <Button look="line" onClick={() => saveCurrent()}>
-          Save it
-        </Button>
+        <SaveButtons look="line" />
         <Button look="line" onClick={() => useTrace.getState().set({ view: "edit", mode: "waypoint" })}>
           Edit a copy
         </Button>

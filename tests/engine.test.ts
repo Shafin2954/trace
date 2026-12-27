@@ -244,15 +244,30 @@ describe("when something can't be routed", () => {
     assert.equal(get().notice?.text, "Too many requests.");
   });
 
-  it("joins with a straight line, and says so, where there's no way through", async () => {
+  it("won't invent a line to a stroke that can't be reached, but offers a new route there", async () => {
     fakeApi();
     await engine.addStroke([at(0, 0), at(300, 0)], 1);
+    const before = get().segments;
     const ok = globalThis.fetch;
     globalThis.fetch = (async (path: string, init: RequestInit) =>
       path === "/api/route" ? Response.json({ error: "No route." }, { status: 404 }) : ok(path, init)) as typeof fetch;
     await engine.addStroke([at(2000, 0), at(2300, 0)], 1);
-    assert.ok(Math.abs(totalDistance(get().segments) - 2300) < 5);
-    assert.match(get().notice!.text, /straight line/);
+    assert.equal(get().segments, before);
+    await get().notice!.action!.run();
+    assert.ok(Math.abs(totalDistance(get().segments) - 300) < 5);
+    assert.ok(haversine(routeStart(get().segments)!, at(2000, 0)) < 5);
+    engine.undo();
+    assert.equal(get().segments, before);
+  });
+
+  it("doesn't join places far apart", async () => {
+    const calls = fakeApi();
+    await engine.addStroke([at(0, 0), at(300, 0)], 1);
+    const n = calls.length;
+    await engine.addStroke([at(900_000, 0), at(900_300, 0)], 1);
+    assert.equal(calls.length, n);
+    assert.match(get().notice!.text, /long way/);
+    assert.ok(totalDistance(get().segments) < 310);
   });
 
   it("keeps the message when a later tap succeeds", async () => {
@@ -289,5 +304,64 @@ describe("what undo leaves alone", () => {
     engine.redo();
     assert.equal(get().name, "Ride");
     assert.equal(get().activity, "bike");
+  });
+});
+
+describe("where a stroke joins on", () => {
+  const cases: [string, LngLat[], LngLat, LngLat][] = [
+    ["drawn on from the finish", [at(1000, 0), at(1000, 500)], at(0, 0), at(1000, 500)],
+    ["drawn in to the finish", [at(1000, 500), at(1000, 0)], at(0, 0), at(1000, 500)],
+    ["drawn out from the start", [at(0, 0), at(0, 500)], at(0, 500), at(1000, 0)],
+    ["drawn in to the start", [at(0, 500), at(0, 0)], at(0, 500), at(1000, 0)],
+  ];
+  for (const [name, stroke, start, end] of cases) {
+    it(name, async () => {
+      fakeApi();
+      useTrace.setState({ segments: [seg("freehand", [0, 0], [1000, 0])] });
+      await engine.addStroke(stroke, 1);
+      const { segments } = get();
+      assert.ok(Math.abs(totalDistance(segments) - 1500) < 10, `${totalDistance(segments)}`);
+      assert.ok(haversine(routeStart(segments)!, start) < 5);
+      assert.ok(haversine(routeEnd(segments)!, end) < 5);
+      contiguous();
+    });
+  }
+
+  it("closes the loop when drawn from the finish back to the start", async () => {
+    fakeApi();
+    useTrace.setState({ segments: [seg("freehand", [0, 0], [1000, 0], [1000, 1000])] });
+    await engine.addStroke([at(1000, 1000), at(0, 1000), at(0, 10)], 1);
+    assert.ok(isClosed(get().segments));
+  });
+
+  it("says when it had to add a lot of road", async () => {
+    fakeApi();
+    await engine.addStroke([at(0, 0), at(300, 0)], 1);
+    await engine.addStroke([at(3000, 0), at(3300, 0)], 1);
+    assert.match(get().notice!.text, /Added 2\.70 km/);
+  });
+});
+
+describe("a point on the line", () => {
+  it("goes in without moving the line or asking for a route", () => {
+    const calls = fakeApi();
+    useTrace.setState({ segments: [seg("waypoint", [0, 0], [1000, 0]), seg("waypoint", [1000, 0], [1000, 1000])] });
+    const line = mergedLine(get().segments).length;
+    assert.equal(engine.insertPoint(1400), 2);
+    assert.equal(get().segments.length, 3);
+    assert.ok(Math.abs(totalDistance(get().segments) - 2000) < 1);
+    assert.equal(mergedLine(get().segments).length, line + 1);
+    assert.equal(calls.length, 0);
+    contiguous();
+  });
+});
+
+describe("the saved route being edited", () => {
+  it("is let go of when undo goes back to a different route", () => {
+    useTrace.setState({ segments: [seg("loop", [0, 0], [500, 0])] });
+    engine.loadRoute({ segments: [seg("loop", [9000, 0], [9500, 0])], name: "Ride", activity: "bike" }, "id-1");
+    assert.equal(get().savedId, "id-1");
+    engine.undo();
+    assert.equal(get().savedId, null);
   });
 });

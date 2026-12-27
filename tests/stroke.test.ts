@@ -4,7 +4,7 @@ import type { LngLat } from "@/types";
 import { haversine, lineLength } from "@/lib/geo/distance";
 import { rdpSimplify } from "@/lib/geo/sampling";
 import { assemble, chunkWithOverlap, CHUNK, NoRoadError, OVERLAP, traceStroke, type StrokeServices } from "@/lib/route/stroke";
-import { at, densify } from "./helpers";
+import { at, densify, line } from "./helpers";
 
 const straight: StrokeServices["route"] = async (points) => ({ geometry: densify(points) });
 /** Matches perfectly, with road vertices `step` metres apart. */
@@ -68,6 +68,20 @@ describe("tracing a stroke", () => {
     const { coords, faithful } = await traceStroke(stroke, 2, { match, route: straight });
     assert.ok(faithful);
     assert.ok(Math.abs(lineLength(coords) - 2000) < 100);
+  });
+
+  it("drops a few steps up a side street, but keeps an out-and-back that was drawn", async () => {
+    const route = async (pts: LngLat[]) => ({ geometry: densify(pts) });
+    const matched = (coords: LngLat[]) => async (pts: LngLat[]) => ({
+      pieces: [{ coords, confidence: 0.9 }],
+      points: pts.map((p) => ({ piece: 0, at: p })),
+    });
+    const stub = densify(line([0, 0], [500, 0], [500, 40], [500, 0], [1000, 0]), 20);
+    const a = await traceStroke(line([0, 0], [1000, 0]), 2, { match: matched(stub), route });
+    assert.ok(Math.abs(lineLength(a.coords) - 1000) < 2, `${lineLength(a.coords)}`);
+    const meant = line([0, 0], [500, 0], [500, 200], [500, 0], [1000, 0]);
+    const b = await traceStroke(meant, 2, { match: matched(densify(meant, 20)), route });
+    assert.ok(Math.abs(lineLength(b.coords) - 1400) < 2, `${lineLength(b.coords)}`);
   });
 
   it("says so when there is no road", async () => {
