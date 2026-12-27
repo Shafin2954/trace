@@ -25,15 +25,12 @@ export function rdpSimplify(points: LngLat[], epsilon = 5e-5): LngLat[] {
   return points.filter((_, i) => keep[i]);
 }
 
+/** Distance to the segment a–b, not the infinite line through it: otherwise the
+ *  tip of an out-and-back lies "on" the line and gets simplified away. */
 function perpDistance(p: LngLat, a: LngLat, b: LngLat): number {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
-  if (dx === 0 && dy === 0) {
-    const ddx = p[0] - a[0];
-    const ddy = p[1] - a[1];
-    return Math.sqrt(ddx * ddx + ddy * ddy);
-  }
-  const num = Math.abs(dy * p[0] - dx * p[1] + b[0] * a[1] - b[1] * a[0]);
-  const den = Math.sqrt(dy * dy + dx * dx);
-  return num / den;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2));
+  return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t);
 }

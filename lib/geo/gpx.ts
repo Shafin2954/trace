@@ -1,8 +1,14 @@
 import type { LngLat } from "@/types";
+import type { ElevationProfile } from "./elevation";
+import { cumulative } from "./line";
 
-export function buildGpx(coords: LngLat[], name = "Trace route"): string {
+export function buildGpx(coords: LngLat[], name: string, profile?: ElevationProfile | null): string {
+  const heights = profile ? heightsAt(coords, profile) : null;
   const points = coords
-    .map(([lng, lat]) => `      <trkpt lat="${lat.toFixed(6)}" lon="${lng.toFixed(6)}"/>`)
+    .map(([lng, lat], i) => {
+      const at = `lat="${lat.toFixed(6)}" lon="${lng.toFixed(6)}"`;
+      return heights ? `      <trkpt ${at}><ele>${heights[i].toFixed(1)}</ele></trkpt>` : `      <trkpt ${at}/>`;
+    })
     .join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="Trace" xmlns="http://www.topografix.com/GPX/1/1">
@@ -19,6 +25,17 @@ ${points}
 </gpx>`;
 }
 
+/** Height at each vertex, read off the evenly spaced elevation profile. */
+function heightsAt(coords: LngLat[], { points }: ElevationProfile): number[] {
+  const last = points[points.length - 1];
+  return cumulative(coords).map((d) => {
+    const at = last.dist > 0 ? Math.min(points.length - 1, (d / last.dist) * (points.length - 1)) : 0;
+    const i = Math.min(points.length - 2, Math.floor(at));
+    if (i < 0) return last.ele;
+    return points[i].ele + (points[i + 1].ele - points[i].ele) * (at - i);
+  });
+}
+
 function escapeXml(s: string): string {
   return s.replace(/[<>&'"]/g, (c) => {
     switch (c) {
@@ -32,14 +49,18 @@ function escapeXml(s: string): string {
   });
 }
 
-export function downloadGpx(coords: LngLat[], filename = "trace-route.gpx") {
-  const blob = new Blob([buildGpx(coords)], { type: "application/gpx+xml" });
-  const url = URL.createObjectURL(blob);
+export function gpxFile(coords: LngLat[], name: string, profile?: ElevationProfile | null): File {
+  const slug = name.normalize("NFKD").replace(/[^\w\s.-]/g, "").trim().replace(/\s+/g, "-").toLowerCase();
+  return new File([buildGpx(coords, name, profile)], `${slug || "trace-route"}.gpx`, { type: "application/gpx+xml" });
+}
+
+export function downloadFile(file: File) {
+  const url = URL.createObjectURL(file);
   const a = document.createElement("a");
   a.href = url;
-  a.download = filename;
+  a.download = file.name;
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
+  a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

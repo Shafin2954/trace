@@ -1,0 +1,413 @@
+import type { Activity, LngLat, Mode, Segment } from "@/types";
+import { ACTIVITY_TO_PROFILE } from "@/types";
+import { haversine, lineLength } from "@/lib/geo/distance";
+import { fetchProfile } from "@/lib/geo/elevation";
+import type { SharedRoute } from "@/lib/geo/hash";
+import { samePoint } from "@/lib/geo/line";
+import { generateLoop } from "@/lib/loop/generate";
+import { fetchMatch, fetchRoute } from "@/lib/mapbox/client";
+import { randomSeed } from "@/lib/random";
+import { currentLoops, useTrace, type LoopOption } from "@/lib/store";
+import {
+  anchorRange,
+  anchorsOf,
+  grabRange,
+  isClosed,
+  joinLegs,
+  makeSegment,
+  mergedLine,
+  redrawnStretch,
+  reverseRoute,
+  routeEnd,
+  routeStart,
+  sliceRoute,
+  totalDistance,
+} from "./edit";
+import { NoRoadError, traceStroke } from "./stroke";
+
+/**
+ * Everything that changes the route goes through here.
+ *
+ * Changes that need the routing service run one at a time, in the order they
+ * were asked for, and each reads the route only when its turn comes: three
+ * quick taps give three joined legs however the responses arrive. Undo, clear
+ * and loading a route abort whatever is waiting, so a late response can't
+ * bring back something that has been removed.
+ */
+
+const get = useTrace.getState;
+const profileNow = () => ACTIVITY_TO_PROFILE[get().activity];
+
+let queue: Promise<void> = Promise.resolve();
+let controller = new AbortController();
+
+function enqueue(task: (signal: AbortSignal) => Promise<void>): Promise<void> {
+  const { signal } = controller;
+  get().set({ pending: get().pending + 1, notice: null });
+  queue = queue.then(async () => {
+    try {
+      if (!signal.aborted) await task(signal);
+    } catch (err) {
+      if (!signal.aborted) get().notify("error", (err as Error).message);
+    } finally {
+      get().set({ pending: get().pending - 1 });
+    }
+  });
+  return queue;
+}
+
+/** Drop everything waiting or in flight. True if there was anything. */
+export function cancelPending(): boolean {
+  if (get().pending === 0) return false;
+  controller.abort();
+  controller = new AbortController();
+  get().set({ stroke: [], loopProgress: null });
+  return true;
+}
+
+/** Route through points, returning a line that starts and ends where the road network does. */
+async function routed(points: LngLat[], signal: AbortSignal, profile = profileNow()): Promise<LngLat[]> {
+  const { geometry } = await fetchRoute(points, profile, signal);
+  signal.throwIfAborted();
+  if (geometry.length < 2 || lineLength(geometry) < 1) throw new Error("Those points are at the same spot on the road.");
+  return geometry;
+}
+
+/* ── Drawing and points ─────────────────────────────────────────────────── */
+
+export function addPoint(p: LngLat) {
+  const profile = profileNow();
+  return enqueue(async (signal) => {
+    const { segments, pin } = get();
+    const from = routeEnd(segments) ?? pin;
+    if (!from) {
+      get().commit({ pin: p });
+      return;
+    }
+    const leg = makeSegment("waypoint", profile, await routed([from, p], signal, profile));
+    get().commit({ segments: joinLegs([...segments, leg]), pin: null });
+  });
+}
+
+/** Turn a finished stroke into route: a new stretch, or a replacement for one it was drawn over. */
+export function addStroke(raw: LngLat[], metersPerPixel: number) {
+  const profile = profileNow();
+  return enqueue(async (signal) => {
+    get().set({ stroke: raw });
+    try {
+      const { segments, pin } = get();
+      const services = {
+        match: (points: LngLat[], radius: number, s?: AbortSignal) => fetchMatch(points, profile, radius, s),
+        route: (points: LngLat[], s?: AbortSignal) => fetchRoute(points, profile, s),
+      };
+      const traced = await traceStroke(raw, metersPerPixel, services, signal);
+      signal.throwIfAborted();
+
+      const reach = Math.max(25, metersPerPixel * 24);
+      const stretch = redrawnStretch(segments, raw, reach);
+      const connect = async (a: LngLat, b: LngLat): Promise<LngLat[]> => {
+        if (haversine(a, b) < 12) return [a, b];
+        try {
+          return await routed([a, b], signal, profile);
+        } catch (err) {
+          if (signal.aborted) throw err;
+          return [a, b];
+        }
+      };
+
+      let next: Segment[];
+      if (stretch) {
+        const backwards = stretch.from > stretch.to;
+        const [a, b] = backwards ? [stretch.to, stretch.from] : [stretch.from, stretch.to];
+        const coords = backwards ? [...traced.coords].reverse() : traced.coords;
+        const head = sliceRoute(segments, 0, a);
+        const tail = sliceRoute(segments, b, Infinity);
+        const before = routeEnd(head);
+        const after = routeStart(tail);
+        const [lead, exit] = await Promise.all([
+          before ? connect(before, coords[0]) : [],
+          after ? connect(coords[coords.length - 1], after) : [],
+        ]);
+        next = joinLegs([...head, makeSegment("freehand", profile, [...lead, ...coords, ...exit]), ...tail]);
+      } else {
+        const from = routeEnd(segments) ?? pin;
+        const lead = from ? await connect(from, traced.coords[0]) : [];
+        next = joinLegs([...segments, makeSegment("freehand", profile, [...lead, ...traced.coords])]);
+      }
+      get().commit({ segments: next, pin: null, settle: { from: raw, to: traced.coords } });
+      get().set({ stroke: [] });
+      if (!traced.faithful) {
+        get().notify("info", "The roads here don't follow your line closely.", { label: "Undo", run: undo });
+      }
+    } catch (err) {
+      // Leave a failed drawing up for a moment: it shows what the message is about.
+      if (!signal.aborted) {
+        setTimeout(() => {
+          if (get().stroke === raw) get().set({ stroke: [] });
+        }, err instanceof NoRoadError ? 2000 : 0);
+      }
+      throw err;
+    }
+  });
+}
+
+/* ── Editing what's there ───────────────────────────────────────────────── */
+
+/** Re-route between two distances, through `via`. Everything outside stays as it is. */
+async function reroute(segments: Segment[], from: number, to: number, via: LngLat | null, signal: AbortSignal) {
+  const line = mergedLine(segments);
+  const head = sliceRoute(segments, 0, from);
+  const tail = sliceRoute(segments, to, Infinity);
+  const inner = sliceRoute(segments, from, to);
+  const profile = inner[0]?.profile ?? profileNow();
+  const a = routeEnd(head) ?? (from <= 0.5 ? line[0] : null);
+  const b = routeStart(tail) ?? line[line.length - 1];
+  const legs = via
+    ? await Promise.all([routed([a!, via], signal, profile), routed([via, b], signal, profile)])
+    : [await routed([a!, b], signal, profile)];
+  return joinLegs([...head, ...legs.map((l) => makeSegment("waypoint", profile, l)), ...tail]);
+}
+
+/** The line was grabbed `at` metres along and dropped at p. */
+export function bendRoute(at: number, grabbed: LngLat, p: LngLat) {
+  return enqueue(async (signal) => {
+    const { segments } = get();
+    const [from, to] = grabRange(segments, at, haversine(grabbed, p));
+    get().commit({ segments: await reroute(segments, from, to, p, signal) });
+  });
+}
+
+export function moveAnchor(index: number, p: LngLat) {
+  return enqueue(async (signal) => {
+    const { segments, pin } = get();
+    const anchor = anchorsOf(segments)[index];
+    if (!anchor) {
+      if (pin) get().commit({ pin: p });
+      return;
+    }
+    const moved = haversine(anchor.coord, p);
+    const total = totalDistance(segments);
+    const profile = profileNow();
+    if (index === 0) {
+      const [, to] = anchorRange(segments, 0, moved);
+      if (isClosed(segments)) {
+        // The start of a loop is also its finish: move both.
+        const [back] = anchorRange(segments, segments.length, moved);
+        const from = Math.min(to, total / 2);
+        const until = Math.max(back, total / 2);
+        const middle = sliceRoute(segments, from, until);
+        const first = routeStart(middle) ?? mergedLine(segments)[0];
+        const last = routeEnd(middle) ?? first;
+        const [out, home] = await Promise.all([routed([p, first], signal), routed([last, p], signal)]);
+        const legs = joinLegs([makeSegment("waypoint", profile, out), ...middle, makeSegment("waypoint", profile, home)]);
+        get().commit({ segments: closeExactly(legs) });
+        return;
+      }
+      const tail = sliceRoute(segments, to, Infinity);
+      const next = routeStart(tail) ?? routeEnd(segments)!;
+      const leg = makeSegment("waypoint", profile, await routed([p, next], signal));
+      get().commit({ segments: joinLegs([leg, ...tail]) });
+      return;
+    }
+    if (index === segments.length) {
+      const [from] = anchorRange(segments, index, moved);
+      const head = sliceRoute(segments, 0, from);
+      const prev = routeEnd(head) ?? routeStart(segments)!;
+      const leg = makeSegment("waypoint", profile, await routed([prev, p], signal));
+      get().commit({ segments: joinLegs([...head, leg]) });
+      return;
+    }
+    const [from, to] = anchorRange(segments, index, moved);
+    get().commit({ segments: await reroute(segments, from, to, p, signal) });
+  });
+}
+
+export function removeAnchor(index: number) {
+  return enqueue(async (signal) => {
+    const { segments } = get();
+    if (segments.length === 0) {
+      get().commit({ pin: null });
+    } else if (segments.length === 1) {
+      // Two points: taking one away leaves the other as a lone start.
+      get().commit({ segments: [], pin: index === 0 ? routeEnd(segments) : routeStart(segments) });
+    } else if (index === 0) {
+      get().commit({ segments: segments.slice(1) });
+    } else if (index === segments.length) {
+      get().commit({ segments: segments.slice(0, -1) });
+    } else {
+      const [from, to] = anchorRange(segments, index, 0);
+      get().commit({ segments: await reroute(segments, from, to, null, signal) });
+    }
+  });
+}
+
+export function backToStart() {
+  const profile = profileNow();
+  return enqueue(async (signal) => {
+    const { segments } = get();
+    const a = routeEnd(segments);
+    const b = routeStart(segments);
+    if (!a || !b || isClosed(segments)) return;
+    const leg = makeSegment("waypoint", profile, haversine(a, b) < 12 ? [a, b] : await routed([a, b], signal, profile));
+    get().commit({ segments: closeExactly(joinLegs([...segments, leg])) });
+  });
+}
+
+/** Return along the same roads. */
+export function outAndBack() {
+  return enqueue(async () => {
+    const { segments } = get();
+    if (segments.length === 0 || isClosed(segments)) return;
+    get().commit({ segments: joinLegs([...segments, ...reverseRoute(segments)]) });
+  });
+}
+
+export function reverse() {
+  return enqueue(async () => {
+    const { segments } = get();
+    if (segments.length) get().commit({ segments: reverseRoute(segments) });
+  });
+}
+
+/** Make the last point the very first one, so the route counts as a loop. */
+function closeExactly(segments: Segment[]): Segment[] {
+  const start = routeStart(segments);
+  const last = segments[segments.length - 1];
+  if (!start || !last || samePoint(start, last.coords[last.coords.length - 1])) return segments;
+  return [...segments.slice(0, -1), { ...last, coords: [...last.coords, start] }];
+}
+
+export function changeMode(mode: Mode) {
+  const { segments, loopStart, set } = get();
+  // With a route on the map, a loop most likely starts where it does.
+  const start = mode === "loop" && !loopStart ? routeStart(segments) : loopStart;
+  set({ mode, notice: null, loopStart: start });
+}
+
+/** Changing between foot and bike: offer to re-route, since the shape may be hand-made. */
+export function changeActivity(activity: Activity) {
+  const { segments, set, notify } = get();
+  set({ activity });
+  const profile = ACTIVITY_TO_PROFILE[activity];
+  if (!segments.some((s) => s.profile !== profile)) return;
+  const foot = profile === "walking";
+  notify("info", foot ? "This route was made for cycling." : "This route was made on foot.", {
+    label: foot ? "Re-route on foot" : "Re-route for cycling",
+    run: rerouteAll,
+  });
+}
+
+function rerouteAll() {
+  const profile = profileNow();
+  return enqueue(async (signal) => {
+    const { segments } = get();
+    const next: Segment[] = [];
+    for (const s of segments) {
+      if (s.profile === profile) {
+        next.push(s);
+      } else if (s.mode === "waypoint") {
+        const leg = await routed([routeEnd(next) ?? s.coords[0], s.coords[s.coords.length - 1]], signal, profile);
+        next.push(makeSegment("waypoint", profile, leg));
+      } else {
+        const services = {
+          match: (points: LngLat[], radius: number, sig?: AbortSignal) => fetchMatch(points, profile, radius, sig),
+          route: (points: LngLat[], sig?: AbortSignal) => fetchRoute(points, profile, sig),
+        };
+        const traced = await traceStroke(s.coords, 3, services, signal);
+        next.push(makeSegment(s.mode, profile, traced.coords));
+      }
+    }
+    signal.throwIfAborted();
+    const joined = joinLegs(next);
+    get().commit({ segments: isClosed(segments) ? closeExactly(joined) : joined });
+  });
+}
+
+/* ── Whole-route changes ────────────────────────────────────────────────── */
+
+export function undo() {
+  // While something is still being routed, undo means "never mind".
+  if (!cancelPending()) get().undo();
+}
+
+export function redo() {
+  if (get().pending === 0) get().redo();
+}
+
+export function clearRoute() {
+  cancelPending();
+  const { segments, pin, commit, notify } = get();
+  if (segments.length === 0 && !pin) return;
+  commit({ segments: [], pin: null, name: "" });
+  notify("info", "Route cleared.", { label: "Undo", run: undo });
+}
+
+/** Leave a shared route for an empty map. Undo brings it back. */
+export function startNew() {
+  cancelPending();
+  get().commit({ segments: [], pin: null, name: "" });
+  get().set({ view: "edit", mode: "freehand" });
+}
+
+export function loadRoute(route: SharedRoute) {
+  cancelPending();
+  const { commit, set, fitTo } = get();
+  commit({ segments: route.segments, pin: null, name: route.name });
+  set({ activity: route.activity, view: "edit" });
+  fitTo(mergedLine(route.segments));
+}
+
+/* ── Loops ──────────────────────────────────────────────────────────────── */
+
+export function findLoops(targetM: number) {
+  const start = get().loopStart;
+  if (!start) return;
+  const profile = profileNow();
+  return enqueue(async (signal) => {
+    const { set, commit, fitTo } = get();
+    set({ loopProgress: { round: 0, of: 1 } });
+    try {
+      const found = await generateLoop({
+        start,
+        targetM,
+        seed: randomSeed(),
+        route: (coords) => fetchRoute(coords, profile, signal),
+        onProgress: (round, of) => set({ loopProgress: { round, of } }),
+        signal,
+      });
+      const options: LoopOption[] = [found, ...found.alternatives].map((l) => ({
+        coords: l.geometry,
+        distanceM: l.distanceM,
+        errorRatio: l.errorRatio,
+        retrace: l.retrace,
+        climbM: null,
+      }));
+      const segment = makeSegment("loop", profile, options[0].coords);
+      commit({ segments: [segment], pin: null, loops: { segmentId: segment.id, picked: 0, options } });
+      // Snap the start to the road, unless it has been moved in the meantime.
+      if (get().loopStart === start) set({ loopStart: options[0].coords[0] });
+      fitTo(options.flatMap((o) => o.coords));
+      void addClimbs(options);
+    } finally {
+      set({ loopProgress: null });
+    }
+  });
+}
+
+/** Climb is a reason to pick one loop over another, so work it out for each. */
+async function addClimbs(options: LoopOption[]) {
+  const climbs = await Promise.all(options.map((o) => fetchProfile(o.coords).then((p) => p.gain).catch(() => null)));
+  const { loops, set } = get();
+  if (loops?.options !== options) return;
+  set({ loops: { ...loops, options: options.map((o, i) => ({ ...o, climbM: climbs[i] })) } });
+}
+
+/** Switch between the loops on offer. Not an undo step: undo goes back past the whole search. */
+export function pickLoop(index: number) {
+  const { set } = get();
+  const loops = currentLoops(get());
+  const option = loops?.options[index];
+  if (!loops || !option || index === loops.picked) return;
+  const segment = makeSegment("loop", get().segments[0].profile, option.coords);
+  set({ segments: [segment], loops: { ...loops, picked: index, segmentId: segment.id }, hoverDist: null });
+}

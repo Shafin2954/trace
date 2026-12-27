@@ -1,6 +1,7 @@
-import type { LngLat } from "@/types";
+import type { LngLat, Units } from "@/types";
 
 const R = 6371008.8;
+export const METERS: Record<Units, number> = { km: 1000, mi: 1609.344 };
 
 export function haversine(a: LngLat, b: LngLat): number {
   const toRad = (d: number) => (d * Math.PI) / 180;
@@ -28,17 +29,28 @@ export function destination(origin: LngLat, bearingDeg: number, meters: number):
   return [((toDeg(λ2) + 540) % 360) - 180, toDeg(φ2)];
 }
 
+export function bearing(a: LngLat, b: LngLat): number {
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const Δλ = toRad(b[0] - a[0]);
+  const φ1 = toRad(a[1]);
+  const φ2 = toRad(b[1]);
+  const y = Math.sin(Δλ) * Math.cos(φ2);
+  const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
 export function lineLength(coords: LngLat[]): number {
   let total = 0;
   for (let i = 1; i < coords.length; i++) total += haversine(coords[i - 1], coords[i]);
   return total;
 }
 
-export function formatDistance(meters: number, units: "km" | "mi"): string {
-  if (units === "mi") {
-    const mi = meters / 1609.344;
-    return mi >= 10 ? mi.toFixed(1) : mi.toFixed(2);
-  }
-  const km = meters / 1000;
-  return km >= 10 ? km.toFixed(1) : km.toFixed(2);
+export function formatDistance(meters: number, units: Units): string {
+  const v = meters / METERS[units];
+  return v >= 9.995 ? v.toFixed(1) : v.toFixed(2);
+}
+
+/** Heights: metres with kilometres, feet with miles. */
+export function formatHeight(meters: number, units: Units): string {
+  return units === "mi" ? `${Math.round(meters * 3.28084).toLocaleString("en")} ft` : `${Math.round(meters).toLocaleString("en")} m`;
 }

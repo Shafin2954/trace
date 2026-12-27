@@ -1,7 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { closeRing, generateLoop, nextRadii, placeLoop, shapeFromSeed, type RouteFn } from "@/lib/loop/generate";
+import { closeRing, generateLoop, nextRadii, placeLoop, shapeFromSeed, sharedRatio, type RouteFn } from "@/lib/loop/generate";
 import { haversine, lineLength } from "@/lib/geo/distance";
+import { ServiceError } from "@/lib/mapbox/client";
 import type { LngLat } from "@/types";
 
 const START: LngLat = [-0.0553, 51.545];
@@ -98,6 +99,33 @@ describe("generateLoop", () => {
       generateLoop({ start: START, targetM: 5000, seed: 1, route: nowhere }),
       /Couldn't find a loop from here/,
     );
+  });
+
+  it("offers different loops of about the right length", async () => {
+    let offered = 0;
+    for (let seed = 1; seed <= 8; seed++) {
+      let calls = 0;
+      const route: RouteFn = (coords) => (calls++, gridRouter(coords));
+      const loop = await generateLoop({ start: START, targetM: 5000, seed, route });
+      const all = [loop, ...loop.alternatives];
+      offered += all.length;
+      assert.ok(calls <= 15, `${calls} calls`);
+      for (const [i, a] of all.entries()) {
+        assert.ok(Math.abs(a.errorRatio) <= 0.12);
+        for (const b of all.slice(i + 1)) assert.ok(sharedRatio(b.geometry, a.geometry) <= 0.55);
+      }
+    }
+    assert.ok(offered >= 20, `only ${offered} loops over 8 searches`);
+  });
+
+  it("gives up straight away, with the real reason, when the service is down", async () => {
+    let calls = 0;
+    const down: RouteFn = async () => {
+      calls++;
+      throw new ServiceError("The routing service had a problem. Try again.");
+    };
+    await assert.rejects(generateLoop({ start: START, targetM: 5000, seed: 1, route: down }), /had a problem/);
+    assert.equal(calls, 3);
   });
 
   it("stops when aborted", async () => {

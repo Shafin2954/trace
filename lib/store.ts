@@ -1,142 +1,133 @@
 import { create } from "zustand";
-import type { Activity, CameraRequest, LngLat, Mode, Segment, StyleKey, Units } from "@/types";
-import { ACTIVITY_TO_PROFILE } from "@/types";
-import { lineLength } from "@/lib/geo/distance";
+import type { Activity, Basemap, CameraRequest, LngLat, Mode, Notice, Segment, Theme, Units } from "@/types";
+import type { ElevationProfile } from "@/lib/geo/elevation";
+
+export type LoopOption = {
+  coords: LngLat[];
+  distanceM: number;
+  /** (actual − target) / target */
+  errorRatio: number;
+  /** Share of the loop that uses the same road twice. */
+  retrace: number;
+  climbM: number | null;
+};
+
+/** What undo and redo step between. */
+type Snapshot = { segments: Segment[]; pin: LngLat | null; name: string };
 
 type State = {
+  /** False until saved preferences and any shared link have been read. */
+  ready: boolean;
+  /** "shared" is a read-only look at someone else's route. */
+  view: "edit" | "shared";
+
   segments: Segment[];
-  waypoints: LngLat[];
+  /** A first point with no route from it yet. */
+  pin: LngLat | null;
+  name: string;
+  past: Snapshot[];
+  future: Snapshot[];
+
   mode: Mode;
   activity: Activity;
   units: Units;
-  style: StyleKey;
-  isDrawing: boolean;
-  isLoading: boolean;
-  error: string | null;
-  hoverPoint: LngLat | null;
-  /** Loop mode: where the generated loop starts and ends. */
+  theme: Theme;
+  basemap: Basemap;
+
+  /** Requests waiting or in flight. */
+  pending: number;
+  notice: Notice | null;
+  /** The line being drawn, kept until it has been snapped to roads. */
+  stroke: LngLat[];
+  /** Set as a stroke turns into road, so the map can animate one into the other. */
+  settle: { from: LngLat[]; to: LngLat[] } | null;
+  /** Distance along the route being pointed at on the elevation profile. */
+  hoverDist: number | null;
+  camera: CameraRequest | null;
+  here: LngLat | null;
+
+  elevation: { line: LngLat[]; profile: ElevationProfile | null } | null;
+
   loopStart: LngLat | null;
   loopTargetM: number;
-  /** Latest request for the map to move; each new one has a fresh id. */
-  camera: CameraRequest | null;
-  /** Routes replaced by generated loops, so Undo can bring them back. */
-  replaced: Segment[][];
+  loopProgress: { round: number; of: number } | null;
+  loops: { segmentId: string; picked: number; options: LoopOption[] } | null;
 };
 
 type Actions = {
-  setMode: (m: Mode) => void;
-  setActivity: (a: Activity) => void;
-  setUnits: (u: Units) => void;
-  setStyle: (s: StyleKey) => void;
-  setDrawing: (d: boolean) => void;
-  setError: (e: string | null) => void;
-  setLoading: (l: boolean) => void;
-  setHoverPoint: (p: LngLat | null) => void;
-  setLoopStart: (p: LngLat | null) => void;
-  setLoopTargetM: (m: number) => void;
-  fitTo: (coords: LngLat[]) => void;
-  flyTo: (center: LngLat) => void;
-  addSegment: (seg: Segment) => void;
-  addWaypoint: (p: LngLat, seg: Segment | null) => void;
-  /** Swap the whole route for a generated loop (undoable). */
-  setLoop: (seg: Segment) => void;
+  set: (patch: Partial<State>) => void;
+  /** Change the route as one undoable step. */
+  commit: (patch: Partial<Snapshot> & Partial<Pick<State, "settle" | "loops">>) => void;
   undo: () => void;
-  clear: () => void;
-  hydrate: (s: Partial<State>) => void;
+  redo: () => void;
+  fitTo: (coords: LngLat[]) => void;
+  flyTo: (center: LngLat, zoom?: number) => void;
+  notify: (tone: Notice["tone"], text: string, action?: Notice["action"]) => void;
 };
 
+const HISTORY = 100;
+let nextId = 1;
+
+const snapshot = (s: State): Snapshot => ({ segments: s.segments, pin: s.pin, name: s.name });
+
 export const useTrace = create<State & Actions>((set) => ({
+  ready: false,
+  view: "edit",
   segments: [],
-  waypoints: [],
-  mode: "waypoint",
-  activity: "walk",
+  pin: null,
+  name: "",
+  past: [],
+  future: [],
+  mode: "freehand",
+  activity: "run",
   units: "km",
-  style: "light",
-  isDrawing: false,
-  isLoading: false,
-  error: null,
-  hoverPoint: null,
+  theme: "light",
+  basemap: "streets",
+  pending: 0,
+  notice: null,
+  stroke: [],
+  settle: null,
+  hoverDist: null,
+  camera: null,
+  here: null,
+  elevation: null,
   loopStart: null,
   loopTargetM: 5000,
-  camera: null,
-  replaced: [],
+  loopProgress: null,
+  loops: null,
 
-  setMode: (mode) => set({ mode }),
-  setActivity: (activity) => set({ activity }),
-  setUnits: (units) => set({ units }),
-  setStyle: (style) => set({ style }),
-  setDrawing: (isDrawing) => set({ isDrawing }),
-  setError: (error) => set({ error }),
-  setLoading: (isLoading) => set({ isLoading }),
-  setHoverPoint: (hoverPoint) => set({ hoverPoint }),
-  setLoopStart: (loopStart) => set({ loopStart }),
-  setLoopTargetM: (loopTargetM) => set({ loopTargetM }),
-  fitTo: (coords) => set({ camera: { id: Date.now(), kind: "fit", coords } }),
-  flyTo: (center) => set({ camera: { id: Date.now(), kind: "fly", center } }),
+  set: (patch) => set(patch),
 
-  addSegment: (seg) =>
-    set((s) => ({ segments: [...s.segments, seg] })),
-
-  addWaypoint: (p, seg) =>
-    set((s) => {
-      const waypoints = [...s.waypoints, p];
-      const segments = seg ? [...s.segments, seg] : s.segments;
-      return { waypoints, segments };
-    }),
-
-  setLoop: (seg) =>
-    set((s) => ({ segments: [seg], waypoints: [], replaced: [...s.replaced, s.segments] })),
+  commit: (patch) =>
+    set((s) => ({
+      settle: null,
+      hoverDist: null,
+      notice: null,
+      ...patch,
+      past: [...s.past, snapshot(s)].slice(-HISTORY),
+      future: [],
+    })),
 
   undo: () =>
     set((s) => {
-      if (s.segments.length === 1 && s.segments[0].mode === "loop" && s.replaced.length > 0) {
-        return { segments: s.replaced[s.replaced.length - 1], waypoints: [], replaced: s.replaced.slice(0, -1) };
-      }
-      if (s.segments.length === 0 && s.waypoints.length === 0) return s;
-      const segments = s.segments.slice(0, -1);
-      const lastSeg = s.segments[s.segments.length - 1];
-      let waypoints = s.waypoints;
-      if (lastSeg?.mode === "waypoint") waypoints = waypoints.slice(0, -1);
-      if (segments.length === 0) waypoints = [];
-      return { segments, waypoints };
+      const prev = s.past[s.past.length - 1];
+      if (!prev) return s;
+      return { ...prev, past: s.past.slice(0, -1), future: [snapshot(s), ...s.future], settle: null, hoverDist: null, notice: null };
     }),
 
-  clear: () => set({ segments: [], waypoints: [], replaced: [], error: null, hoverPoint: null }),
+  redo: () =>
+    set((s) => {
+      const next = s.future[0];
+      if (!next) return s;
+      return { ...next, past: [...s.past, snapshot(s)], future: s.future.slice(1), settle: null, hoverDist: null, notice: null };
+    }),
 
-  hydrate: (s) => set(s.segments ? { ...s, replaced: [] } : s),
+  fitTo: (coords) => set({ camera: { id: nextId++, kind: "fit", coords } }),
+  flyTo: (center, zoom) => set({ camera: { id: nextId++, kind: "fly", center, zoom } }),
+  notify: (tone, text, action) => set({ notice: { id: nextId++, tone, text, action } }),
 }));
 
-export function profileFor(activity: Activity) {
-  return ACTIVITY_TO_PROFILE[activity];
-}
-
-export function mergedLine(segments: Segment[]): LngLat[] {
-  const out: LngLat[] = [];
-  segments.forEach((seg, i) => {
-    if (i === 0) out.push(...seg.snappedCoords);
-    else out.push(...seg.snappedCoords.slice(1));
-  });
-  return out;
-}
-
-export function totalDistance(segments: Segment[]): number {
-  if (segments.length === 0) return 0;
-  const line = mergedLine(segments);
-  if (line.length < 2) return segments.reduce((a, s) => a + s.distanceM, 0);
-  return lineLength(line);
-}
-
-export function lastSnappedPoint(segments: Segment[]): LngLat | null {
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const c = segments[i].snappedCoords;
-    if (c.length) return c[c.length - 1];
-  }
-  return null;
-}
-
-export function firstSnappedPoint(segments: Segment[]): LngLat | null {
-  for (const seg of segments) {
-    if (seg.snappedCoords.length) return seg.snappedCoords[0];
-  }
-  return null;
+/** The generated loops, while one of them is still the route on the map. */
+export function currentLoops(s: Pick<State, "loops" | "segments">) {
+  return s.loops && s.segments.length === 1 && s.segments[0].id === s.loops.segmentId ? s.loops : null;
 }

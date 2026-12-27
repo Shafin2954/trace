@@ -1,22 +1,29 @@
 export type LngLat = [number, number];
 
-export type Profile = "walking" | "cycling" | "driving";
+export type Profile = "walking" | "cycling";
 
 export type Activity = "walk" | "run" | "bike";
 
-export type Mode = "waypoint" | "freehand" | "loop";
+/** How the pointer behaves on the map. */
+export type Mode = "freehand" | "waypoint" | "loop";
 
 export type Units = "km" | "mi";
 
-export type StyleKey = "light" | "dark";
+export type Theme = "light" | "dark";
 
+export type Basemap = "streets" | "outdoors";
+
+/**
+ * One leg of a route. Legs are contiguous: each starts exactly where the one
+ * before it ends (see `joinLegs`).
+ */
 export type Segment = {
   id: string;
+  /** "waypoint" legs are plain shortest paths, so they can be re-routed whole.
+   *  The others have a shape worth keeping when a neighbour is edited. */
   mode: Mode;
   profile: Profile;
-  rawCoords: LngLat[];
-  snappedCoords: LngLat[];
-  distanceM: number;
+  coords: LngLat[];
 };
 
 export const ACTIVITY_TO_PROFILE: Record<Activity, Profile> = {
@@ -27,4 +34,11 @@ export const ACTIVITY_TO_PROFILE: Record<Activity, Profile> = {
 
 export type CameraRequest =
   | { id: number; kind: "fit"; coords: LngLat[] }
-  | { id: number; kind: "fly"; center: LngLat };
+  | { id: number; kind: "fly"; center: LngLat; zoom?: number };
+
+export type Notice = {
+  id: number;
+  tone: "info" | "error";
+  text: string;
+  action?: { label: string; run: () => void };
+};
