@@ -1,7 +1,9 @@
 import type { LngLat } from "@/types";
 import { destination, haversine, lineLength } from "@/lib/geo/distance";
+import { resampleByDistance } from "@/lib/geo/resample";
 import { retraceRatio, trimSpurs } from "@/lib/geo/spurs";
 import { mulberry32 } from "@/lib/random";
+import { ServiceError } from "@/lib/mapbox/client";
 
 /**
  * Round-trip ("loop") generation.
@@ -62,6 +64,9 @@ export type LoopResult = {
   retrace: number;
 };
 
+/** The best loop, plus up to two that head somewhere else. */
+export type LoopSearch = LoopResult & { alternatives: LoopResult[] };
+
 /** Typical ratio of on-road distance to the polygon's straight-line perimeter. */
 export const INITIAL_TORTUOSITY = 1.3;
 /** How much one unit of retrace ratio costs relative to one unit of distance error. */
@@ -70,6 +75,10 @@ const RETRACE_WEIGHT = 0.5;
 const MAX_ACCEPTABLE_RETRACE = 0.2;
 const EXPLORE_HEADINGS = 3;
 const PROBES_PER_ROUND = 3;
+/** Alternatives may miss the target by a little more than the best loop. */
+const ALTERNATIVE_TOLERANCE = 0.12;
+/** Two loops sharing more road than this are the same choice twice. */
+const MAX_OVERLAP = 0.55;
 
 type Sample = LoopResult & { heading: number; r: number };
 type Probe = { heading: number; r: number };
@@ -110,7 +119,7 @@ export function loopScore(r: { errorRatio: number; retrace: number }) {
   return Math.abs(r.errorRatio) + RETRACE_WEIGHT * r.retrace;
 }
 
-export async function generateLoop(opts: LoopOptions): Promise<LoopResult> {
+export async function generateLoop(opts: LoopOptions): Promise<LoopSearch> {
   const { start, targetM, seed, route, tolerance = 0.04, maxRounds = 4, onProgress, signal } = opts;
   if (!(targetM > 0)) throw new Error("Target distance must be positive");
 
@@ -162,6 +171,8 @@ export async function generateLoop(opts: LoopOptions): Promise<LoopResult> {
     const results = await Promise.all(probes.map(evaluate));
     signal?.throwIfAborted();
     for (const s of results) if (s) samples.push(s);
+    // If the service is down, more rounds won't help and "move the start" would be bad advice.
+    if (samples.length === 0 && lastError instanceof ServiceError) throw lastError;
     if (accepted(best())) break;
   }
 
@@ -169,8 +180,59 @@ export async function generateLoop(opts: LoopOptions): Promise<LoopResult> {
   if (!winner) {
     throw new Error("Couldn't find a loop from here. Try moving the start point.", { cause: lastError });
   }
-  const { geometry, distanceM, controlPoints, errorRatio, retrace } = winner;
-  return { geometry, distanceM, controlPoints, errorRatio, retrace, calls };
+
+  // One more round to bring the other directions explored up to length.
+  let others = pickAlternatives(winner, samples);
+  if (others.length < 2) {
+    const probes = rescaleOthers(winner, samples, targetM).slice(0, PROBES_PER_ROUND);
+    const results = await Promise.all(probes.map(evaluate));
+    signal?.throwIfAborted();
+    for (const s of results) if (s) samples.push(s);
+    others = pickAlternatives(winner, samples);
+  }
+
+  const strip = ({ geometry, distanceM, controlPoints, errorRatio, retrace }: Sample): LoopResult => ({
+    geometry,
+    distanceM,
+    controlPoints,
+    errorRatio,
+    retrace,
+    calls,
+  });
+  return { ...strip(winner), alternatives: others.map(strip) };
+}
+
+function pickAlternatives(winner: Sample, samples: Sample[]): Sample[] {
+  const picked = [winner];
+  const ranked = samples
+    .filter((s) => Math.abs(s.errorRatio) <= ALTERNATIVE_TOLERANCE && s.retrace <= 0.35)
+    .sort((a, b) => loopScore(a) - loopScore(b));
+  for (const s of ranked) {
+    if (picked.length === 3) break;
+    if (picked.every((p) => sharedRatio(s.geometry, p.geometry) <= MAX_OVERLAP)) picked.push(s);
+  }
+  return picked.slice(1);
+}
+
+/** The most promising sample of each other heading, resized to hit the target. */
+function rescaleOthers(winner: Sample, samples: Sample[], targetM: number): Probe[] {
+  const byHeading = new Map<number, Sample[]>();
+  for (const s of samples) if (s.heading !== winner.heading) byHeading.set(s.heading, [...(byHeading.get(s.heading) ?? []), s]);
+  return [...byHeading.entries()]
+    .map(([heading, group]) => ({ heading, r: nextRadii(group, targetM)[0], score: Math.min(...group.map(loopScore)) }))
+    .sort((a, b) => a.score - b.score);
+}
+
+/** Share of `a` that runs along roads `b` also uses. */
+export function sharedRatio(a: LngLat[], b: LngLat[]): number {
+  const cell = (p: LngLat) => `${p[0].toFixed(4)},${p[1].toFixed(4)}`; // ~10 m
+  const cells = new Set(resampleByDistance(b, Math.ceil(lineLength(b) / 8)).map((p) => cell(p.coord)));
+  const near = (p: LngLat) => {
+    for (const dx of [-1e-4, 0, 1e-4]) for (const dy of [-1e-4, 0, 1e-4]) if (cells.has(cell([p[0] + dx, p[1] + dy]))) return true;
+    return false;
+  };
+  const points = resampleByDistance(a, Math.max(10, Math.ceil(lineLength(a) / 25)));
+  return points.filter((p) => near(p.coord)).length / points.length;
 }
 
 /** Same polygon pointed several ways. Later rounds (only reached if every

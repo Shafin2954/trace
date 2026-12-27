@@ -1,41 +1,18 @@
-import { NextResponse } from "next/server";
+import type { LngLat } from "@/types";
+import { ApiError, handler, joinCoords, mapbox, parseCoordinates, parseProfile, readBody } from "@/lib/server/mapbox";
 
-export const runtime = "edge";
+type Directions = { routes?: { geometry: { coordinates: LngLat[] } }[] };
 
-const TOKEN = process.env.MAPBOX_TOKEN ?? process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
-
-type Body = {
-  coordinates: [number, number][];
-  profile: "walking" | "cycling" | "driving";
-};
-
-export async function POST(req: Request) {
-  if (!TOKEN) {
-    return NextResponse.json({ error: "Mapbox token not configured" }, { status: 500 });
-  }
-  const body = (await req.json()) as Body;
-  const { coordinates, profile } = body;
-  if (!coordinates || coordinates.length < 2) {
-    return NextResponse.json({ error: "need >=2 coordinates" }, { status: 400 });
-  }
-
-  const coordsStr = coordinates.map((c) => `${c[0]},${c[1]}`).join(";");
-  const url = `https://api.mapbox.com/directions/v5/mapbox/${profile}/${coordsStr}?geometries=geojson&overview=full&access_token=${TOKEN}`;
-
-  const upstream = await fetch(url);
-  if (!upstream.ok) {
-    return NextResponse.json(
-      { error: "upstream error", status: upstream.status },
-      { status: 502 },
-    );
-  }
-  const data = await upstream.json();
-  const route = data.routes?.[0];
-  if (!route) {
-    return NextResponse.json({ error: "no route" }, { status: 404 });
-  }
-  return NextResponse.json({
-    geometry: route.geometry.coordinates,
-    distance: route.distance,
+/** Follow roads and paths through up to 25 points. */
+export const POST = handler(async (req) => {
+  const body = await readBody(req);
+  const coordinates = parseCoordinates(body.coordinates, 25);
+  const profile = parseProfile(body.profile);
+  const data = await mapbox<Directions>(`directions/v5/mapbox/${profile}/${joinCoords(coordinates)}`, {
+    geometries: "geojson",
+    overview: "full",
   });
-}
+  const geometry = data?.routes?.[0]?.geometry.coordinates;
+  if (!geometry) throw new ApiError(404, "No way through on roads or paths. Try a point nearer a road.");
+  return { geometry };
+});
