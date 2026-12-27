@@ -4,7 +4,7 @@ import { cumulative, dedupe, nearestOnLine, sliceLine } from "@/lib/geo/line";
 import { resampleByDistance } from "@/lib/geo/resample";
 import { rdpSimplify } from "@/lib/geo/sampling";
 import { trimSpurs } from "@/lib/geo/spurs";
-import type { MatchResult } from "@/lib/mapbox/client";
+import { ServiceError, type MatchResult } from "@/lib/mapbox/client";
 
 /**
  * Turns a hand-drawn stroke into a line on real roads.
@@ -31,6 +31,8 @@ export type TracedStroke = {
   offset: number;
   /** False when the result doesn't resemble the drawing: worth telling the person. */
   faithful: boolean;
+  /** Metres joined by a straight line because nothing leads through. */
+  straightM: number;
 };
 
 export const CHUNK = 95;
@@ -58,25 +60,33 @@ export async function traceStroke(
   const radius = Math.round(Math.min(50, Math.max(15, metersPerPixel * 5)));
 
   let coords: LngLat[] = [];
+  let straightM = 0;
   let confidence = 0;
+  let outage: ServiceError | null = null;
   try {
     const chunks = chunkWithOverlap(points, CHUNK, OVERLAP);
     const results = await Promise.all(chunks.map((c) => match(c.points, radius, signal)));
     const pieces = assemble(chunks, results);
     const total = pieces.reduce((n, p) => n + lineLength(p.coords), 0);
     confidence = total > 0 ? pieces.reduce((n, p) => n + p.confidence * lineLength(p.coords), 0) / total : 0;
-    coords = await bridge(pieces, points, route, signal);
+    ({ coords, straightM } = await bridge(pieces, points, route, signal));
   } catch (err) {
     if (signal?.aborted) throw err;
+    if (err instanceof ServiceError) outage = err;
   }
 
-  let best = coords.length >= 2 ? judge(coords, points, drawn, metersPerPixel) : null;
+  let best = coords.length >= 2 ? { ...judge(coords, points, drawn, metersPerPixel), straightM } : null;
   if (!best || !best.faithful || confidence < 0.2) {
-    const guided = await guidedRoute(points, metersPerPixel, route, signal);
+    const guided = await guidedRoute(points, metersPerPixel, route, signal).catch((err) => {
+      if (signal?.aborted) throw err;
+      if (err instanceof ServiceError) outage = err;
+      return [];
+    });
     const other = guided.length >= 2 ? judge(guided, points, drawn, metersPerPixel) : null;
     if (other && (!best || badness(other, metersPerPixel) < badness(best, metersPerPixel))) best = other;
   }
-  if (!best) throw new NoRoadError();
+  // Don't blame the drawing when the service is what failed.
+  if (!best) throw outage ?? new NoRoadError();
   return best;
 }
 
@@ -169,8 +179,9 @@ async function bridge(
   points: LngLat[],
   route: StrokeServices["route"],
   signal?: AbortSignal,
-): Promise<LngLat[]> {
-  if (pieces.length === 0) return [];
+): Promise<{ coords: LngLat[]; straightM: number }> {
+  if (pieces.length === 0) return { coords: [], straightM: 0 };
+  let straightM = 0;
   const gap = async (a: LngLat, b: LngLat, from: number, to: number, slackM: number): Promise<LngLat[]> => {
     if (haversine(a, b) <= slackM) return [a, b];
     const via = guides(points.slice(Math.max(0, from), Math.max(0, to)), 8);
@@ -178,7 +189,7 @@ async function bridge(
       const { geometry } = await route([a, ...via, b], signal);
       return [a, ...trimSpurs(geometry, 400), b];
     } catch (err) {
-      if (signal?.aborted) throw err;
+      if (signal?.aborted || err instanceof ServiceError) throw err;
       return [a, b];
     }
   };
@@ -193,7 +204,11 @@ async function bridge(
   // A short unmatched lead-in or tail is a hand overshooting the road, not a place to go.
   const lead = joins[0].length > 2 ? joins[0].slice(1) : [];
   const tail = joins[pieces.length].length > 2 ? joins[pieces.length].slice(0, -1) : [];
-  return dedupe([...lead, ...pieces.flatMap((p, i) => (i === 0 ? p.coords : [...joins[i], ...p.coords])), ...tail]);
+  for (const j of joins.slice(1, -1)) if (j.length === 2) straightM += haversine(j[0], j[1]);
+  return {
+    coords: dedupe([...lead, ...pieces.flatMap((p, i) => (i === 0 ? p.coords : [...joins[i], ...p.coords])), ...tail]),
+    straightM,
+  };
 }
 
 async function guidedRoute(
@@ -202,13 +217,8 @@ async function guidedRoute(
   route: StrokeServices["route"],
   signal?: AbortSignal,
 ): Promise<LngLat[]> {
-  try {
-    const { geometry } = await route(guides(points, MAX_GUIDES, metersPerPixel * 8), signal);
-    return trimSpurs(geometry, Math.max(400, metersPerPixel * 60));
-  } catch (err) {
-    if (signal?.aborted) throw err;
-    return [];
-  }
+  const { geometry } = await route(guides(points, MAX_GUIDES, metersPerPixel * 8), signal);
+  return trimSpurs(geometry, Math.max(400, metersPerPixel * 60));
 }
 
 /** The corners that define a stroke's shape: at most `max` of them. */
@@ -228,7 +238,7 @@ function judge(coords: LngLat[], points: LngLat[], drawn: number, metersPerPixel
   const offset = points.reduce((n, p) => n + nearestOnLine(coords, p, cum).offset, 0) / points.length;
   const inflation = drawn > 0 ? cum[cum.length - 1] / drawn : 1;
   const faithful = inflation < 1.5 && inflation > 0.6 && offset < Math.max(40, metersPerPixel * 14);
-  return { coords, inflation, offset, faithful };
+  return { coords, inflation, offset, faithful, straightM: 0 };
 }
 
 function badness(t: TracedStroke, metersPerPixel: number): number {

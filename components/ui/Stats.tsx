@@ -74,7 +74,9 @@ export function Profile({ className }: { className?: string }) {
     const total = profile.points[profile.points.length - 1].dist || 1;
     const range = Math.max(MIN_RANGE_M, profile.max - profile.min);
     const y = (ele: number) => H - 4 - ((ele - profile.min) / range) * (H - 10);
-    const line = profile.points.map((p, i) => `${i ? "L" : "M"}${((p.dist / total) * 1000).toFixed(1)} ${y(p.ele).toFixed(1)}`).join("");
+    // A long route has far more heights than the chart has pixels.
+    const every = Math.ceil(profile.points.length / 800);
+    const line = profile.points.filter((_, i, all) => i % every === 0 || i === all.length - 1).map((p, i) => `${i ? "L" : "M"}${((p.dist / total) * 1000).toFixed(1)} ${y(p.ele).toFixed(1)}`).join("");
     return { total, top: y(profile.max), line, area: `${line}L1000 ${H}L0 ${H}Z` };
   }, [profile]);
 

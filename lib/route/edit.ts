@@ -121,7 +121,8 @@ export function reverseRoute(segments: Segment[]): Segment[] {
     .reverse();
 }
 
-export type Stretch = { from: number; to: number };
+/** `across`: on a closed route, the part redrawn is the one that runs over the start. */
+export type Stretch = { from: number; to: number; across?: boolean };
 
 /**
  * Does a stroke redraw part of the route? It does when both of its ends touch
@@ -131,23 +132,28 @@ export function redrawnStretch(segments: Segment[], stroke: LngLat[], reachM: nu
   const line = mergedLine(segments);
   const end = routeEnd(segments);
   if (line.length < 2 || stroke.length < 2 || !end) return null;
-  if (!isClosed(segments) && haversine(stroke[0], end) <= reachM) return null;
+  const closed = isClosed(segments);
+  if (!closed && haversine(stroke[0], end) <= reachM) return null;
   const cum = cumulative(line);
   const froms = touches(line, cum, stroke[0], reachM);
   const tos = touches(line, cum, stroke[stroke.length - 1], reachM);
   if (!froms.length || !tos.length) return null;
   // Where the route passes the same place twice, take the pair whose length
-  // best matches what was drawn.
+  // best matches what was drawn. A loop can also be redrawn across its start.
   const drawn = lineLength(stroke);
-  let best: Stretch | null = null;
+  let best = null as Stretch | null;
   let bestScore = Infinity;
   for (const from of froms) {
     for (const to of tos) {
-      const score = Math.abs(Math.abs(to - from) - drawn);
-      if (Math.abs(to - from) > 1 && score < bestScore) {
-        best = { from, to };
-        bestScore = score;
-      }
+      const between = Math.abs(to - from);
+      const options = closed ? [between, cum[cum.length - 1] - between] : [between];
+      options.forEach((length, i) => {
+        const score = Math.abs(length - drawn);
+        if (length > 1 && between > 1 && score < bestScore) {
+          best = { from, to, across: i === 1 };
+          bestScore = score;
+        }
+      });
     }
   }
   return best;

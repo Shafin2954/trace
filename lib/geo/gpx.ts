@@ -37,7 +37,8 @@ function heightsAt(coords: LngLat[], { points }: ElevationProfile): number[] {
 }
 
 function escapeXml(s: string): string {
-  return s.replace(/[<>&'"]/g, (c) => {
+  // XML has no way to write most control characters, or half of a surrogate pair.
+  return s.replace(/[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu, "").replace(/[<>&'"]/g, (c) => {
     switch (c) {
       case "<": return "&lt;";
       case ">": return "&gt;";

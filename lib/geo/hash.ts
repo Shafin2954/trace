@@ -58,11 +58,15 @@ export function fromHash(hash: string): SharedRoute | null {
     }
     const joined = joinLegs(segments);
     if (joined.length === 0) return null;
-    const name = typeof payload.n === "string" ? payload.n.trim().slice(0, MAX_NAME) : "";
+    const name = typeof payload.n === "string" ? cleanName(payload.n) : "";
     return { segments: joined, activity, name };
   } catch {
     return null;
   }
+}
+
+function cleanName(name: string): string {
+  return name.replace(/\p{Cc}/gu, " ").trim().slice(0, MAX_NAME);
 }
 
 function inRange([lng, lat]: LngLat): boolean {

@@ -57,6 +57,7 @@ export default function LoopPanel({ compact }: { compact?: boolean }) {
       setLocating(false);
       return;
     }
+    setTyped(null);
     await findLoops(value * METERS[units]);
     setAdjusting(false);
   }
@@ -92,8 +93,9 @@ export default function LoopPanel({ compact }: { compact?: boolean }) {
             onFocus={(e) => e.target.select()}
             onChange={(e) => {
               setTyped(e.target.value);
+              // Too big or too small becomes the nearest distance on offer: the button says which.
               const v = Number(e.target.value.replace(",", "."));
-              if (v >= range.min && v <= range.max) useTrace.getState().set({ loopTargetM: v * METERS[units] });
+              if (v > 0) useTrace.getState().set({ loopTargetM: clamp(v) * METERS[units] });
             }}
             onBlur={() => setTyped(null)}
             onKeyDown={(e) => e.key === "Enter" && loopStart && void find()}

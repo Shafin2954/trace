@@ -31,8 +31,8 @@ export default function SearchBox({ autoFocus }: { autoFocus?: boolean }) {
   }, [query]);
 
   function go(place: Place, el: Element) {
-    const { mode, segments, set, flyTo } = useTrace.getState();
-    if (mode === "loop" && segments.length === 0) set({ loopStart: place.center });
+    const { mode, set, flyTo } = useTrace.getState();
+    if (mode === "loop") set({ loopStart: place.center });
     flyTo(place.center, 14);
     setQ("");
     setFound(null);

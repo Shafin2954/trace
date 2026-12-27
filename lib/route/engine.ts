@@ -3,9 +3,9 @@ import { ACTIVITY_TO_PROFILE } from "@/types";
 import { haversine, lineLength } from "@/lib/geo/distance";
 import { fetchProfile } from "@/lib/geo/elevation";
 import type { SharedRoute } from "@/lib/geo/hash";
-import { samePoint } from "@/lib/geo/line";
+import { dedupe, nearestOnLine, samePoint } from "@/lib/geo/line";
 import { generateLoop } from "@/lib/loop/generate";
-import { fetchMatch, fetchRoute } from "@/lib/mapbox/client";
+import { fetchMatch, fetchRoute, ServiceError } from "@/lib/mapbox/client";
 import { randomSeed } from "@/lib/random";
 import { currentLoops, useTrace, type LoopOption } from "@/lib/store";
 import {
@@ -23,7 +23,7 @@ import {
   sliceRoute,
   totalDistance,
 } from "./edit";
-import { NoRoadError, traceStroke } from "./stroke";
+import { traceStroke } from "./stroke";
 
 /**
  * Everything that changes the route goes through here.
@@ -105,18 +105,35 @@ export function addStroke(raw: LngLat[], metersPerPixel: number) {
 
       const reach = Math.max(25, metersPerPixel * 24);
       const stretch = redrawnStretch(segments, raw, reach);
+      let straightM = traced.straightM;
       const connect = async (a: LngLat, b: LngLat): Promise<LngLat[]> => {
-        if (haversine(a, b) < 12) return [a, b];
+        const gap = haversine(a, b);
+        if (gap < 12) return [a, b];
         try {
           return await routed([a, b], signal, profile);
         } catch (err) {
-          if (signal.aborted) throw err;
+          // Only "there's no way through" justifies a straight line. If the service is down, say so.
+          if (signal.aborted || err instanceof ServiceError) throw err;
+          straightM += gap;
           return [a, b];
         }
       };
 
       let next: Segment[];
-      if (stretch) {
+      if (stretch?.across) {
+        // Over the start of a loop: keep the middle, and start again where the new line passes the old start.
+        const backwards = stretch.from < stretch.to;
+        const coords = backwards ? [...traced.coords].reverse() : traced.coords;
+        const kept = sliceRoute(segments, Math.min(stretch.from, stretch.to), Math.max(stretch.from, stretch.to));
+        const [lead, exit] = await Promise.all([
+          connect(routeEnd(kept)!, coords[0]),
+          connect(coords[coords.length - 1], routeStart(kept)!),
+        ]);
+        const fresh = dedupe([...lead, ...coords, ...exit]);
+        const cut = nearestOnLine(fresh, routeStart(segments)!).dist;
+        const drawn = [makeSegment("freehand", profile, fresh)];
+        next = closeExactly(joinLegs([...sliceRoute(drawn, cut, Infinity), ...kept, ...sliceRoute(drawn, 0, cut)]));
+      } else if (stretch) {
         const backwards = stretch.from > stretch.to;
         const [a, b] = backwards ? [stretch.to, stretch.from] : [stretch.from, stretch.to];
         const coords = backwards ? [...traced.coords].reverse() : traced.coords;
@@ -129,6 +146,7 @@ export function addStroke(raw: LngLat[], metersPerPixel: number) {
           after ? connect(coords[coords.length - 1], after) : [],
         ]);
         next = joinLegs([...head, makeSegment("freehand", profile, [...lead, ...coords, ...exit]), ...tail]);
+        if (isClosed(segments)) next = closeExactly(next);
       } else {
         const from = routeEnd(segments) ?? pin;
         const lead = from ? await connect(from, traced.coords[0]) : [];
@@ -136,7 +154,9 @@ export function addStroke(raw: LngLat[], metersPerPixel: number) {
       }
       get().commit({ segments: next, pin: null, settle: { from: raw, to: traced.coords } });
       get().set({ stroke: [] });
-      if (!traced.faithful) {
+      if (straightM > 50) {
+        get().notify("info", "Part of this has no road or path, so it's joined by a straight line.", { label: "Undo", run: undo });
+      } else if (!traced.faithful) {
         get().notify("info", "The roads here don't follow your line closely.", { label: "Undo", run: undo });
       }
     } catch (err) {
@@ -144,7 +164,7 @@ export function addStroke(raw: LngLat[], metersPerPixel: number) {
       if (!signal.aborted) {
         setTimeout(() => {
           if (get().stroke === raw) get().set({ stroke: [] });
-        }, err instanceof NoRoadError ? 2000 : 0);
+        }, 2000);
       }
       throw err;
     }
@@ -165,7 +185,9 @@ async function reroute(segments: Segment[], from: number, to: number, via: LngLa
   const legs = via
     ? await Promise.all([routed([a!, via], signal, profile), routed([via, b], signal, profile)])
     : [await routed([a!, b], signal, profile)];
-  return joinLegs([...head, ...legs.map((l) => makeSegment("waypoint", profile, l)), ...tail]);
+  const next = joinLegs([...head, ...legs.map((l) => makeSegment("waypoint", profile, l)), ...tail]);
+  // Routing can nudge an end by a hair, which mustn't open up a loop.
+  return isClosed(segments) ? closeExactly(next) : next;
 }
 
 /** The line was grabbed `at` metres along and dropped at p. */
@@ -219,6 +241,10 @@ export function moveAnchor(index: number, p: LngLat) {
     }
     const [from, to] = anchorRange(segments, index, moved);
     get().commit({ segments: await reroute(segments, from, to, p, signal) });
+  }).then(() => {
+    // Looking for loops again should set out from where the start was put.
+    const { mode, segments, set } = get();
+    if (index === 0 && mode === "loop" && segments.length) set({ loopStart: routeStart(segments) });
   });
 }
 
@@ -280,7 +306,7 @@ function closeExactly(segments: Segment[]): Segment[] {
 export function changeMode(mode: Mode) {
   const { segments, loopStart, set } = get();
   // With a route on the map, a loop most likely starts where it does.
-  const start = mode === "loop" && !loopStart ? routeStart(segments) : loopStart;
+  const start = mode === "loop" ? (routeStart(segments) ?? loopStart) : loopStart;
   set({ mode, notice: null, loopStart: start });
 }
 
@@ -336,9 +362,10 @@ export function redo() {
 
 export function clearRoute() {
   cancelPending();
-  const { segments, pin, commit, notify } = get();
+  const { segments, pin, mode, loopStart, set, commit, notify } = get();
   if (segments.length === 0 && !pin) return;
   commit({ segments: [], pin: null, name: "" });
+  set({ loopStart: mode === "loop" ? loopStart : null });
   notify("info", "Route cleared.", { label: "Undo", run: undo });
 }
 
@@ -346,14 +373,14 @@ export function clearRoute() {
 export function startNew() {
   cancelPending();
   get().commit({ segments: [], pin: null, name: "" });
-  get().set({ view: "edit", mode: "freehand" });
+  get().set({ view: "edit", mode: "freehand", notice: null, loopStart: null });
 }
 
 export function loadRoute(route: SharedRoute) {
   cancelPending();
   const { commit, set, fitTo } = get();
-  commit({ segments: route.segments, pin: null, name: route.name });
-  set({ activity: route.activity, view: "edit" });
+  commit({ segments: route.segments, pin: null, name: route.name, activity: route.activity });
+  set({ view: "edit", notice: null, loopStart: routeStart(route.segments) });
   fitTo(mergedLine(route.segments));
 }
 

@@ -4,8 +4,8 @@ import { useEffect } from "react";
 import { fromHash, toHash } from "@/lib/geo/hash";
 import { fetchProfile } from "@/lib/geo/elevation";
 import { cancelPending } from "@/lib/route/engine";
-import { mergedLine } from "@/lib/route/edit";
-import { readDraft, readPrefs, writeDraft, writePrefs } from "@/lib/storage";
+import { mergedLine, routeStart } from "@/lib/route/edit";
+import { claim, isMine, readPrefs, writeDraft, writePrefs } from "@/lib/storage";
 import { useTrace } from "@/lib/store";
 
 /** Things that keep the store, the URL and this browser's storage in step. */
@@ -27,11 +27,12 @@ function openHash() {
   cancelPending();
   // Reloading your own work carries on editing. Anyone else's opens read-only,
   // so a stray tap can't change it.
-  const mine = hash === readDraft();
+  const mine = isMine(hash);
+  claim(mine ? hash : null);
   const next = { segments: route.segments, pin: null, name: route.name };
   if (segments.length > 0) commit(next);
   else set(next);
-  set({ activity: route.activity, view: mine ? "edit" : "shared", notice: null });
+  set({ activity: route.activity, view: mine ? "edit" : "shared", notice: null, loopStart: routeStart(route.segments) });
   fitTo(mergedLine(route.segments));
 }
 

@@ -13,7 +13,9 @@ export type LoopOption = {
 };
 
 /** What undo and redo step between. */
-type Snapshot = { segments: Segment[]; pin: LngLat | null; name: string };
+type Snapshot = { segments: Segment[]; pin: LngLat | null } & Whole;
+/** Only steps that replace the whole route touch these, so undoing a leg doesn't undo a rename. */
+type Whole = { name?: string; activity?: Activity };
 
 type State = {
   /** False until saved preferences and any shared link have been read. */
@@ -68,7 +70,13 @@ type Actions = {
 const HISTORY = 100;
 let nextId = 1;
 
-const snapshot = (s: State): Snapshot => ({ segments: s.segments, pin: s.pin, name: s.name });
+/** What `s` holds now for everything `step` is about to change. */
+const before = (s: State, step: Partial<Snapshot>): Snapshot => ({
+  segments: s.segments,
+  pin: s.pin,
+  ...(step.name === undefined ? {} : { name: s.name }),
+  ...(step.activity === undefined ? {} : { activity: s.activity }),
+});
 
 export const useTrace = create<State & Actions>((set) => ({
   ready: false,
@@ -102,9 +110,8 @@ export const useTrace = create<State & Actions>((set) => ({
     set((s) => ({
       settle: null,
       hoverDist: null,
-      notice: null,
       ...patch,
-      past: [...s.past, snapshot(s)].slice(-HISTORY),
+      past: [...s.past, before(s, patch)].slice(-HISTORY),
       future: [],
     })),
 
@@ -112,14 +119,14 @@ export const useTrace = create<State & Actions>((set) => ({
     set((s) => {
       const prev = s.past[s.past.length - 1];
       if (!prev) return s;
-      return { ...prev, past: s.past.slice(0, -1), future: [snapshot(s), ...s.future], settle: null, hoverDist: null, notice: null };
+      return { ...prev, past: s.past.slice(0, -1), future: [before(s, prev), ...s.future], settle: null, hoverDist: null, notice: null };
     }),
 
   redo: () =>
     set((s) => {
       const next = s.future[0];
       if (!next) return s;
-      return { ...next, past: [...s.past, snapshot(s)], future: s.future.slice(1), settle: null, hoverDist: null, notice: null };
+      return { ...next, past: [...s.past, before(s, next)], future: s.future.slice(1), settle: null, hoverDist: null, notice: null };
     }),
 
   fitTo: (coords) => set({ camera: { id: nextId++, kind: "fit", coords } }),

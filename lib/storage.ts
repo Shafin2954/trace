@@ -22,6 +22,8 @@ export type Prefs = {
 const ROUTES = "trace.savedRoutes.v1";
 const PREFS = "trace.prefs.v1";
 const DRAFT = "trace.draft.v1";
+const SET_ASIDE = "trace.setAside.v1";
+const MINE = "trace.mine";
 
 function read(key: string): unknown {
   try {
@@ -110,13 +112,61 @@ export function readDraft(): string | null {
   return typeof raw === "string" && fromHash(raw) ? raw : null;
 }
 
+/**
+ * Keep the route this tab is working on; null once it's been cleared. If the
+ * draft there now is another one (from an earlier visit, or another tab), it's
+ * set aside rather than lost.
+ */
 export function writeDraft(hash: string | null) {
-  if (hash) write(DRAFT, hash);
-  else {
-    try {
-      window.localStorage.removeItem(DRAFT);
-    } catch {
-      // Storage blocked: nothing was kept anyway.
-    }
+  const kept = read(DRAFT);
+  const own = kept === null || kept === mine();
+  if (hash === null) {
+    if (own) remove(DRAFT);
+  } else {
+    if (!own && kept !== hash) write(SET_ASIDE, kept);
+    write(DRAFT, hash);
   }
+  claim(hash);
+}
+
+
+/** The last unfinished route that something else replaced. */
+export function readSetAside(): string | null {
+  const raw = read(SET_ASIDE);
+  return typeof raw === "string" && fromHash(raw) ? raw : null;
+}
+
+export function dropSetAside() {
+  remove(SET_ASIDE);
+}
+
+function remove(key: string) {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Storage blocked: nothing was kept anyway.
+  }
+}
+
+/** The route this tab is working on. It survives a reload, but other tabs don't see it. */
+function mine(): string | null {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(MINE) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+/** Say which route is this tab's own work; null when it's only looking at someone else's. */
+export function claim(hash: string | null) {
+  try {
+    window.sessionStorage.setItem(MINE, JSON.stringify(hash));
+  } catch {
+    // Storage blocked: after a reload the route opens read-only, one tap from editing.
+  }
+}
+
+/** Was this route made here, rather than sent by someone? */
+export function isMine(hash: string): boolean {
+  return hash === mine() || hash === read(DRAFT);
 }

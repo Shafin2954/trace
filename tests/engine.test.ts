@@ -211,3 +211,83 @@ describe("shape tools", () => {
     assert.ok(isClosed(get().segments));
   });
 });
+
+describe("redrawing across the start of a loop", () => {
+  for (const [name, stroke] of [
+    ["the way it runs", [at(0, 120), at(60, 60), at(120, 0)]],
+    ["backwards", [at(120, 0), at(60, 60), at(0, 120)]],
+  ] as [string, LngLat[]][]) {
+    it(`replaces only the corner, drawn ${name}`, async () => {
+      fakeApi();
+      useTrace.setState({ segments: [seg("loop", [0, 0], [1000, 0], [1000, 1000], [0, 1000], [0, 0])] });
+      await engine.addStroke(stroke, 1);
+      const { segments } = get();
+      const total = totalDistance(segments);
+      assert.ok(total > 3850 && total < 3990, `${total}`);
+      assert.ok(isClosed(segments));
+      assert.ok(haversine(routeStart(segments)!, at(60, 60)) < 15, "starts where the new line passes the old start");
+      contiguous();
+    });
+  }
+});
+
+describe("when something can't be routed", () => {
+  it("doesn't join a stroke with a straight line because the service is down", async () => {
+    fakeApi();
+    await engine.addStroke([at(0, 0), at(300, 0)], 1);
+    const before = get().segments;
+    const ok = globalThis.fetch;
+    globalThis.fetch = (async (path: string, init: RequestInit) =>
+      path === "/api/route" ? Response.json({ error: "Too many requests." }, { status: 429 }) : ok(path, init)) as typeof fetch;
+    await engine.addStroke([at(2000, 0), at(2300, 0)], 1);
+    assert.equal(get().segments, before);
+    assert.equal(get().notice?.text, "Too many requests.");
+  });
+
+  it("joins with a straight line, and says so, where there's no way through", async () => {
+    fakeApi();
+    await engine.addStroke([at(0, 0), at(300, 0)], 1);
+    const ok = globalThis.fetch;
+    globalThis.fetch = (async (path: string, init: RequestInit) =>
+      path === "/api/route" ? Response.json({ error: "No route." }, { status: 404 }) : ok(path, init)) as typeof fetch;
+    await engine.addStroke([at(2000, 0), at(2300, 0)], 1);
+    assert.ok(Math.abs(totalDistance(get().segments) - 2300) < 5);
+    assert.match(get().notice!.text, /straight line/);
+  });
+
+  it("keeps the message when a later tap succeeds", async () => {
+    fakeApi();
+    await engine.addPoint(at(0, 0));
+    const ok = globalThis.fetch;
+    let n = 0;
+    globalThis.fetch = (async (path: string, init: RequestInit) =>
+      n++ === 0 ? Response.json({ error: "No route." }, { status: 404 }) : ok(path, init)) as typeof fetch;
+    await Promise.all([engine.addPoint(at(500, 0)), engine.addPoint(at(900, 0))]);
+    assert.equal(get().segments.length, 1);
+    assert.equal(get().notice?.text, "No route.");
+  });
+});
+
+describe("what undo leaves alone", () => {
+  it("keeps a name given since", async () => {
+    fakeApi();
+    for (const p of [at(0, 0), at(500, 0), at(900, 0)]) await engine.addPoint(p);
+    get().set({ name: "Sunday" });
+    engine.undo();
+    assert.equal(get().segments.length, 1);
+    assert.equal(get().name, "Sunday");
+  });
+
+  it("restores the name and activity from before another route was opened", async () => {
+    fakeApi();
+    useTrace.setState({ segments: [seg("loop", [0, 0], [500, 0])], name: "Mine", activity: "run" });
+    engine.loadRoute({ segments: [seg("loop", [9000, 0], [9500, 0])], name: "Ride", activity: "bike" });
+    assert.deepEqual(get().loopStart, at(9000, 0));
+    engine.undo();
+    assert.equal(get().name, "Mine");
+    assert.equal(get().activity, "run");
+    engine.redo();
+    assert.equal(get().name, "Ride");
+    assert.equal(get().activity, "bike");
+  });
+});

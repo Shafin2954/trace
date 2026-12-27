@@ -13,9 +13,13 @@ export type ElevationProfile = {
   max: number;
 };
 
-/** One sample every ~20 m, within reason for very short and very long routes. */
+/**
+ * One sample every ~20 m however long the route: samples further apart than the
+ * hills are wide lose most of the climb. They're read from tiles that are
+ * already downloaded, so thousands cost next to nothing.
+ */
 export function sampleCount(meters: number): number {
-  return Math.round(Math.min(400, Math.max(40, meters / 20)));
+  return Math.round(Math.min(10_000, Math.max(40, meters / 20)));
 }
 
 export async function fetchProfile(line: LngLat[], signal?: AbortSignal): Promise<ElevationProfile> {

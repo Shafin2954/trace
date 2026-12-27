@@ -1,12 +1,12 @@
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { gainLoss, buildProfile } from "@/lib/geo/elevation";
+import { buildProfile, gainLoss, sampleCount } from "@/lib/geo/elevation";
 import { buildGpx } from "@/lib/geo/gpx";
 import { fromHash, toHash } from "@/lib/geo/hash";
 import { encodePolyline } from "@/lib/geo/polyline";
 import { pointAt } from "@/lib/geo/line";
 import { pickZoom, sampleElevations, toPixel } from "@/lib/geo/terrain";
-import { listSavedRoutes, readPrefs, saveRoute } from "@/lib/storage";
+import { claim, isMine, listSavedRoutes, readDraft, readPrefs, readSetAside, saveRoute, writeDraft } from "@/lib/storage";
 import { totalDistance } from "@/lib/route/edit";
 import { at, line, seg } from "./helpers";
 
@@ -46,6 +46,12 @@ describe("share links", () => {
     for (const h of bad) assert.equal(fromHash(h), null, h.slice(0, 40));
   });
 
+  it("keeps control characters out of names, and so out of GPX files", () => {
+    const name = fromHash(encode({ v: 2, a: "run", n: "A\u0001B\nC", s: [{ m: "w", e: good }] }))!.name;
+    assert.equal(name, "A B C");
+    assert.ok(!/[\u0000-\u0008]/.test(buildGpx(line([0, 0], [10, 0]), "x\u0001y")));
+  });
+
   it("replaces unknown activities, modes and profiles", () => {
     const back = fromHash(encode({ v: 2, a: "constructor", n: 5, s: [{ m: "zz", pr: "../../x", e: good }] }));
     assert.deepEqual([back?.activity, back?.name, back?.segments[0].mode, back?.segments[0].profile], ["walk", "", "waypoint", "walking"]);
@@ -55,17 +61,22 @@ describe("share links", () => {
 describe("storage", () => {
   const data = new Map<string, string>();
   let full = false;
+  let tab: Map<string, string>;
+  const area = (m: () => Map<string, string>) => ({
+    getItem: (k: string) => m().get(k) ?? null,
+    removeItem: (k: string) => void m().delete(k),
+    setItem: (k: string, v: string) => {
+      if (full) throw new DOMException("full", "QuotaExceededError");
+      m().set(k, v);
+    },
+  });
   beforeEach(() => {
     data.clear();
+    tab = new Map();
     full = false;
     (globalThis as { window?: unknown }).window = {
-      localStorage: {
-        getItem: (k: string) => data.get(k) ?? null,
-        setItem: (k: string, v: string) => {
-          if (full) throw new DOMException("full", "QuotaExceededError");
-          data.set(k, v);
-        },
-      },
+      localStorage: area(() => data),
+      sessionStorage: area(() => tab),
     };
   });
 
@@ -81,6 +92,41 @@ describe("storage", () => {
     full = true;
     assert.equal(saveRoute("b", "x", 1), false);
   });
+
+  const hash = (m: number) => toHash([seg("waypoint", [0, 0], [m, 0])], "run");
+
+  it("doesn't drop an unfinished route just because the map is empty", () => {
+    writeDraft(hash(100));
+    tab = new Map(); // a new visit
+    writeDraft(null);
+    assert.equal(readDraft(), hash(100));
+  });
+
+  it("forgets a route once it's cleared", () => {
+    writeDraft(hash(100));
+    writeDraft(null);
+    assert.equal(readDraft(), null);
+  });
+
+  it("sets an unfinished route aside when a friend's takes its place", () => {
+    writeDraft(hash(100));
+    writeDraft(hash(200));
+    assert.equal(readSetAside(), null, "carrying on with the same route isn't replacing it");
+    claim(null); // opened a shared link
+    writeDraft(hash(300));
+    assert.equal(readDraft(), hash(300));
+    assert.equal(readSetAside(), hash(200));
+  });
+
+  it("knows its own route after another tab has been busy", () => {
+    writeDraft(hash(100));
+    const first = tab;
+    tab = new Map();
+    writeDraft(hash(200));
+    tab = first;
+    assert.equal(isMine(hash(100)), true);
+    assert.equal(isMine(hash(300)), false);
+  });
 });
 
 describe("climb", () => {
@@ -95,6 +141,19 @@ describe("climb", () => {
     const { gain } = gainLoss(Array.from({ length: 200 }, (_, i) => 10 + (i % 2 ? 0.8 : -0.8)));
     assert.equal(gain, 0);
   });
+});
+
+describe("climb on long routes", () => {
+  for (const km of [5, 20, 100, 150]) {
+    it(`counts rolling hills over ${km} km`, () => {
+      // 30 m up and down every kilometre.
+      const n = sampleCount(km * 1000);
+      const dists = Array.from({ length: n }, (_, i) => (i / (n - 1)) * km * 1000);
+      const eles = dists.map((d) => 100 + 15 * Math.sin((d / 1000) * 2 * Math.PI));
+      const { gain } = buildProfile(dists.map((dist) => ({ coord: at(dist, 0), dist })), eles);
+      assert.ok(gain > km * 30 * 0.88 && gain <= km * 30, `${gain}`);
+    });
+  }
 });
 
 describe("water", () => {

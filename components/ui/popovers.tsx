@@ -8,10 +8,10 @@ import { useProfile } from "./Stats";
 import { useTrace } from "@/lib/store";
 import { formatDistance } from "@/lib/geo/distance";
 import { downloadFile, gpxFile } from "@/lib/geo/gpx";
-import { fromHash, MAX_NAME, toHash } from "@/lib/geo/hash";
+import { fromHash, MAX_NAME, toHash, type SharedRoute } from "@/lib/geo/hash";
 import { clearRoute, loadRoute, outAndBack, reverse } from "@/lib/route/engine";
 import { isClosed, mergedLine, totalDistance } from "@/lib/route/edit";
-import { deleteRoute, listSavedRoutes, restoreRoute, saveRoute, type SavedRoute } from "@/lib/storage";
+import { deleteRoute, dropSetAside, listSavedRoutes, readSetAside, restoreRoute, saveRoute, type SavedRoute } from "@/lib/storage";
 
 /** Panels opened from the toolbar. They're native popovers, so Esc, outside clicks and focus return come free. */
 
@@ -154,7 +154,13 @@ export function RoutesButton({ label = true }: { label?: boolean }) {
   const [routes, setRoutes] = useState<SavedRoute[]>([]);
   const units = useTrace((s) => s.units);
   const hasRoute = useTrace((s) => s.segments.length > 0);
-  const refresh = () => setRoutes(listSavedRoutes());
+  // A route that was being made when something else took its place.
+  const [unfinished, setUnfinished] = useState<SharedRoute | null>(null);
+  const refresh = () => {
+    setRoutes(listSavedRoutes());
+    const hash = readSetAside();
+    setUnfinished(hash ? fromHash(hash) : null);
+  };
 
   function open(route: SavedRoute, el: Element) {
     const restored = fromHash(route.hash);
@@ -202,6 +208,19 @@ export function RoutesButton({ label = true }: { label?: boolean }) {
               Save
             </Button>
           </div>
+        )}
+        {unfinished && (
+          <Button
+            look="line"
+            className="w-full"
+            onClick={(e) => {
+              dropSetAside();
+              loadRoute(unfinished);
+              closePopover(e.currentTarget);
+            }}
+          >
+            Go back to your unfinished {formatDistance(totalDistance(unfinished.segments), units)} {units}
+          </Button>
         )}
         {routes.length === 0 ? (
           <p className="text-sm font-medium text-ink-2">Routes you save are kept in this browser. None yet.</p>

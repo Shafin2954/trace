@@ -23,7 +23,7 @@ import { locate } from "@/lib/locate";
 import { estimateSeconds, formatDuration } from "@/lib/pace";
 import { backToStart, changeActivity, changeMode, outAndBack, redo, startNew, undo } from "@/lib/route/engine";
 import { isClosed, mergedLine, totalDistance } from "@/lib/route/edit";
-import { readDraft } from "@/lib/storage";
+import { claim, readDraft } from "@/lib/storage";
 import { useTrace } from "@/lib/store";
 import type { Activity, Mode } from "@/types";
 
@@ -355,6 +355,7 @@ function Welcome({ compact }: { compact?: boolean }) {
           onClick={() => {
             const { set, fitTo } = useTrace.getState();
             set({ segments: draft.route.segments, name: draft.route.name, activity: draft.route.activity });
+            claim(draft.hash);
             fitTo(mergedLine(draft.route.segments));
           }}
         >
