@@ -219,11 +219,9 @@ function PhoneLayout() {
 function Wordmark() {
   return (
     <div className="flex items-center gap-2 px-4 text-xl leading-none font-extrabold tracking-tight">
-      <svg viewBox="0 0 34 20" className="h-5 w-[2.125rem] fill-none stroke-course" strokeWidth={2.4} strokeLinejoin="round" strokeLinecap="round" aria-hidden>
-        <path d="M6.5 8 11.5 17h-10z" />
-        <path d="M9 8c2-6 7 3 11-.5" />
-        <circle cx="26" cy="8" r="5.8" />
-        <circle cx="26" cy="8" r="2.2" />
+      {/* A T run around the blocks: one closed loop, on a tilted street grid. */}
+      <svg viewBox="0 0 32 32" className="size-6 fill-none stroke-course" strokeWidth={3.4} strokeLinejoin="round" aria-hidden>
+        <path transform="rotate(-14 16 16)" d="M4.5 4.5h23v8h-7.5v15h-8v-15H4.5z" />
       </svg>
       Trace
     </div>

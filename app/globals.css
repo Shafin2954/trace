@@ -4,10 +4,9 @@
 @custom-variant sheet-side (@media (max-height: 31.99rem) and (min-width: 40rem));
 
 /*
- * "Overprint": orienteering maps print the course in magenta, because nothing
- * in the terrain is that colour, and contours in brown. Same rule here:
- * magenta is your course or the main action, brown is height, and nothing else
- * is coloured apart from warnings and errors.
+ * Colour means something here. Deep blue, well clear of the paler blue of
+ * water, is your course or the main action. Brown is height, like contours.
+ * Green is where you are. Nothing else is coloured but warnings and errors.
  */
 :root {
   color-scheme: light;
@@ -17,10 +16,10 @@
   --ink-2: #4a5d55;
   --rule: #c9d4cf;
   --edge: #75877f;
-  --course: #b4147e;
-  --course-press: #8f0d63;
+  --course: #2340c4;
+  --course-press: #182e94;
   --on-course: #ffffff;
-  --tint: #fbe6f3;
+  --tint: #e6eaff;
   --contour: #8a5a1f;
   --contour-fill: #ebd9bf;
   --warn: #8a4b00;
@@ -36,10 +35,10 @@
   --ink-2: #a3b5ad;
   --rule: #34463f;
   --edge: #71857c;
-  --course: #ff7cc6;
-  --course-press: #ffa3d7;
-  --on-course: #2b0a1f;
-  --tint: #43203a;
+  --course: #9db0ff;
+  --course-press: #bccaff;
+  --on-course: #0b1338;
+  --tint: #2a3768;
   --contour: #d9a866;
   --contour-fill: #4a3d27;
   --warn: #f2b45c;

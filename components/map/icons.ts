@@ -7,8 +7,8 @@ import type { Map as MapboxMap } from "mapbox-gl";
  */
 export type Ink = { line: string; casing: string; arrow: string; text: string };
 
-export const LIGHT_INK: Ink = { line: "#b4147e", casing: "#ffffff", arrow: "#ffffff", text: "#13231d" };
-export const DARK_INK: Ink = { line: "#ff6bbe", casing: "#120810", arrow: "#120810", text: "#e8f0ec" };
+export const LIGHT_INK: Ink = { line: "#2340c4", casing: "#ffffff", arrow: "#ffffff", text: "#13231d" };
+export const DARK_INK: Ink = { line: "#8fa5ff", casing: "#080c1c", arrow: "#080c1c", text: "#e8f0ec" };
 
 const S = 72;
 

@@ -97,7 +97,9 @@ function addLayers(map: MapboxMap) {
   });
   map.addLayer({ id: "trace-hover", type: "circle", source: src("hover"), paint: { "circle-radius": 7, "circle-color": ink.line, "circle-stroke-color": ink.casing, "circle-stroke-width": 3 } });
   map.addLayer({ id: "trace-found", type: "circle", source: src("found"), paint: { "circle-radius": 6, "circle-color": ink.text, "circle-stroke-color": ink.casing, "circle-stroke-width": 3 } });
-  map.addLayer({ id: "trace-here", type: "circle", source: src("here"), paint: { "circle-radius": 7, "circle-color": "#1f6fd1", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 } });
+  // Green, so it can't be taken for part of the route.
+  map.addLayer({ id: "trace-here-halo", type: "circle", source: src("here"), paint: { "circle-radius": 18, "circle-color": "#0b8457", "circle-opacity": 0.2 } });
+  map.addLayer({ id: "trace-here", type: "circle", source: src("here"), paint: { "circle-radius": 7, "circle-color": "#0b8457", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 } });
 }
 
 function paintRoute(map: MapboxMap, segments: Segment[], units: Units) {
